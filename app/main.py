@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import inspect
 import logging
 import sys
 from pathlib import Path
@@ -321,6 +322,14 @@ def _render_example_prompt_grid(state: MutableMapping[str, Any]) -> None:
                 state["_pending_prompt"] = prompt_text
 
 
+def _render_plotly_chart(fig: Any, *, key: str) -> None:
+    """Render a Plotly figure full-width across Streamlit 1.50 and newer 1.5x versions."""
+    if "width" in inspect.signature(st.plotly_chart).parameters:
+        st.plotly_chart(fig, width="stretch", key=key)
+    else:
+        st.plotly_chart(fig, use_container_width=True, key=key)
+
+
 def _render_anomaly_section(anomalies: Dict[str, Any], turn_idx: int) -> None:
     """Render anomaly metrics, chart, records table, and plain-English reasons inline."""
     summary = anomalies.get("summary") or {}
@@ -349,7 +358,7 @@ def _render_anomaly_section(anomalies: Dict[str, Any], turn_idx: int) -> None:
             },
         )
         if anom_fig is not None:
-            st.plotly_chart(anom_fig, use_container_width=True, key=f"anom_chart_{turn_idx}")
+            _render_plotly_chart(anom_fig, key=f"anom_chart_{turn_idx}")
         st.dataframe(anom_df, width="stretch", hide_index=True)
 
     explanations = anomalies.get("explanations") or []
@@ -383,7 +392,7 @@ def _render_assistant_turn(
         st.info("The active datasets changed after this answer; showing its saved result preview.")
     fig = build_chart_safe(result_df, turn.get("chart"))
     if fig is not None:
-        st.plotly_chart(fig, use_container_width=True, key=f"chart_{turn_idx}")
+        _render_plotly_chart(fig, key=f"chart_{turn_idx}")
 
     anomalies = turn.get("anomalies")
     if isinstance(anomalies, dict):
@@ -596,8 +605,12 @@ def main() -> None:
                             target_table=selected_table,
                         )
                         status.update(label="Analysis complete", state="complete", expanded=False)
-                    except ValueError as exc:
-                        status.update(label="Configuration required", state="error", expanded=False)
+                    except (ValueError, RuntimeError) as exc:
+                        status.update(
+                            label="Analysis paused — action or retry needed",
+                            state="error",
+                            expanded=False,
+                        )
                         st.error(str(exc))
                         return
                     except Exception:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
@@ -91,8 +92,42 @@ def configure_logging(level: Optional[str] = None) -> None:
         root_logger.setLevel(numeric_level)
 
 
+_STREAMLIT_SECRET_KEYS = (
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "APP_NAME",
+    "LLM_MODEL",
+    "MAX_UPLOAD_MB",
+    "ALLOWED_CHART_TYPES",
+    "DEFAULT_QUERY_ROW_LIMIT",
+    "LOG_LEVEL",
+    "DATA_DIR",
+)
+
+
+def _sync_streamlit_secrets() -> None:
+    """Backfill missing environment variables from Streamlit `st.secrets` when available."""
+    st = sys.modules.get("streamlit")
+    if st is None:
+        return
+    try:
+        secrets_obj = getattr(st, "secrets", None)
+        if secrets_obj is None:
+            return
+        load_fn = getattr(secrets_obj, "load_if_toml_exists", None)
+        if callable(load_fn) and not load_fn():
+            return
+        for key in _STREAMLIT_SECRET_KEYS:
+            if not os.environ.get(key) and key in secrets_obj:
+                val = secrets_obj[key]
+                if val is not None and str(val).strip():
+                    os.environ[key] = str(val).strip()
+    except Exception:
+        return
+
+
 def load_settings(env_path: Optional[Path] = None) -> Settings:
-    """Load environment variables from `.env` (if present) and build Settings."""
+    """Load environment variables from `.env` and Streamlit secrets, then build Settings."""
     resolved_env = env_path or (BASE_DIR / ".env")
     load_dotenv(dotenv_path=resolved_env, override=False)
     if resolved_env.exists():
@@ -100,6 +135,7 @@ def load_settings(env_path: Optional[Path] = None) -> Settings:
         for key, value in dotenv_values(resolved_env).items():
             if value and not os.environ.get(key):
                 os.environ[key] = value
+    _sync_streamlit_secrets()
 
     raw_api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     gemini_api_key = raw_api_key.strip() if raw_api_key and raw_api_key.strip() else None

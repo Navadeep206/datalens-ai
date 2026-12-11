@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import duckdb
 import pandas as pd
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.anomalies import AnomalyReport, run_anomaly_scan
@@ -37,6 +39,9 @@ MAX_SQL_RETRIES = 2
 MAX_HISTORY_MESSAGES = 6
 MAX_PREVIEW_ROWS_FOR_LLM = 40
 GEMINI_TIMEOUT_MS = 45_000
+TRANSIENT_GEMINI_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+LLM_RETRY_DELAYS = (1.0, 2.0)
+FALLBACK_GEMINI_MODELS = ("gemini-2.5-flash-lite",)
 
 _PLAN_JSON_SCHEMA = (
     "{\n"
@@ -430,15 +435,54 @@ class LLMAnalyst:
             temperature=0.1,
             response_mime_type="application/json",
         )
-        response = client.models.generate_content(
-            model=self.model,
-            contents=user_contents,
-            config=config,
-        )
-        content = getattr(response, "text", None)
-        if not isinstance(content, str) or not content:
-            raise RuntimeError("Gemini returned an empty completion.")
-        return content
+        candidate_models = [self.model] + [
+            fallback for fallback in FALLBACK_GEMINI_MODELS if fallback != self.model
+        ]
+        last_exc: Optional[Exception] = None
+
+        for model_idx, model_name in enumerate(candidate_models):
+            delays = LLM_RETRY_DELAYS if model_idx == 0 else ()
+            for attempt in range(len(delays) + 1):
+                try:
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=user_contents,
+                        config=config,
+                    )
+                    content = getattr(response, "text", None)
+                    if not isinstance(content, str) or not content:
+                        raise RuntimeError("Gemini returned an empty completion.")
+                    return content
+                except genai_errors.APIError as exc:
+                    last_exc = exc
+                    is_transient = exc.code in TRANSIENT_GEMINI_STATUS_CODES
+                    if not is_transient:
+                        detail = exc.message or str(exc)
+                        raise RuntimeError(f"Gemini API error ({exc.code}): {detail}") from exc
+                    if attempt < len(delays):
+                        delay = delays[attempt]
+                        logger.warning(
+                            "Gemini model %s returned %s (%s); retrying in %.1fs",
+                            model_name,
+                            exc.code,
+                            exc.status,
+                            delay,
+                        )
+                        time.sleep(delay)
+                    elif model_idx + 1 < len(candidate_models):
+                        logger.warning(
+                            "Gemini model %s unavailable (%s); falling back to %s",
+                            model_name,
+                            exc.code,
+                            candidate_models[model_idx + 1],
+                        )
+
+        if isinstance(last_exc, genai_errors.APIError):
+            raise RuntimeError(
+                f"Gemini is temporarily busy ({last_exc.code} {last_exc.status}). "
+                "Please wait a moment and try again."
+            ) from last_exc
+        raise RuntimeError("Gemini request failed unexpectedly.")
 
     def _parse_plan(self, raw_json: Dict[str, Any]) -> AnalystPlan:
         """Convert parsed JSON dictionary into an `AnalystPlan`."""
