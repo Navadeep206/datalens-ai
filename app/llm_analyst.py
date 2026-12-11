@@ -189,7 +189,7 @@ def _format_chat_history(chat_history: Optional[Sequence[Dict[str, str]]]) -> st
         role = str(msg.get("role", "user")).upper()
         content = str(msg.get("content", "")).strip()
         if content:
-            lines.append(f"{role}: {content[:400]}")
+            lines.append(f"{role}: {content[:1200]}")
     return "\n".join(lines) if lines else "None"
 
 
