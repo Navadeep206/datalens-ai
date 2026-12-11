@@ -158,6 +158,31 @@ def test_ingest_validation_errors() -> None:
         ingest_csv(con, PROJECT_ROOT / "data" / "does_not_exist.csv")
 
 
+def test_ingest_temporary_files_including_zero_column_and_oversized(tmp_path: Path) -> None:
+    con = duckdb.connect(":memory:")
+
+    valid_file = tmp_path / "metrics.csv"
+    valid_file.write_text("region,revenue\nNorth,1200\nSouth,850\n", encoding="utf-8")
+    meta = ingest_csv(con, valid_file)
+    assert meta.table_name == "metrics"
+    assert meta.row_count == 2
+
+    empty_file = tmp_path / "empty.csv"
+    empty_file.write_bytes(b"")
+    with pytest.raises(ValueError, match="empty"):
+        ingest_csv(con, empty_file)
+
+    zero_col_file = tmp_path / "zero_cols.csv"
+    zero_col_file.write_text("\n\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="whitespace|0 columns|no columns"):
+        ingest_csv(con, zero_col_file)
+
+    oversized_file = tmp_path / "oversized.csv"
+    oversized_file.write_bytes(b"a,b\n" + b"1,2\n" * (300 * 1024))
+    with pytest.raises(ValueError, match="exceeds the maximum upload size"):
+        ingest_csv(con, oversized_file, max_upload_mb=1)
+
+
 def test_load_multiple_csvs_partial_failure_and_table_dedup() -> None:
     con = duckdb.connect(":memory:")
     sales_path = PROJECT_ROOT / "data" / "sales_data.csv"

@@ -44,6 +44,15 @@ def test_detect_numeric_anomalies_iqr_and_zscore_on_sales_data() -> None:
     assert "ORD-1114" in z_orders
     assert all("z-score" in f.reason for f in z_findings)
 
+    # Synthetic numeric spikes and drops with both IQR and z-score
+    synth = pd.DataFrame(
+        {"metric": [100.0, 102.0, 98.0, 101.0, 99.0, 100.5, 99.5, 101.5, 5000.0, -2500.0]}
+    )
+    iqr_synth = detect_numeric_anomalies(synth, method="iqr")
+    assert {f.value for f in iqr_synth} == {5000.0, -2500.0}
+    z_synth = detect_numeric_anomalies(synth, method="zscore", z_threshold=2.0)
+    assert len(z_synth) >= 1 and 5000.0 in {f.value for f in z_synth}
+
 
 def test_detect_numeric_anomalies_id_exclusion_and_edge_cases() -> None:
     # ID columns should be skipped unless explicitly requested
