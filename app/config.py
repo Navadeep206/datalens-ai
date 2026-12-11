@@ -1,0 +1,111 @@
+"""Application configuration loaded from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional, Tuple
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_LLM_MODEL = "gpt-4o-mini"
+DEFAULT_MAX_UPLOAD_MB = 50
+DEFAULT_QUERY_ROW_LIMIT = 1000
+DEFAULT_LOG_LEVEL = "INFO"
+DEFAULT_ALLOWED_CHART_TYPES: Tuple[str, ...] = (
+    "bar",
+    "line",
+    "scatter",
+    "histogram",
+    "box",
+    "pie",
+    "area",
+)
+
+
+def _get_int_env(name: str, default: int, minimum: int = 1) -> int:
+    """Parse a positive integer environment variable with a safe default."""
+    raw_value = os.getenv(name)
+    if raw_value is None or not raw_value.strip():
+        return default
+
+    try:
+        parsed = int(raw_value.strip())
+    except ValueError as exc:
+        raise ValueError(f"Environment variable {name} must be an integer, got {raw_value!r}.") from exc
+
+    if parsed < minimum:
+        raise ValueError(f"Environment variable {name} must be >= {minimum}, got {parsed}.")
+
+    return parsed
+
+
+def _get_csv_tuple_env(name: str, default: Tuple[str, ...]) -> Tuple[str, ...]:
+    """Parse a comma-separated environment variable into a normalized tuple."""
+    raw_value = os.getenv(name)
+    if raw_value is None or not raw_value.strip():
+        return default
+
+    items = tuple(item.strip().lower() for item in raw_value.split(",") if item.strip())
+    return items or default
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Immutable runtime settings for DataLens AI."""
+
+    app_name: str
+    openai_api_key: Optional[str]
+    llm_model: str
+    max_upload_mb: int
+    allowed_chart_types: Tuple[str, ...]
+    default_query_row_limit: int
+    log_level: str
+    data_dir: Path
+
+    @property
+    def max_upload_bytes(self) -> int:
+        """Maximum allowed upload size in bytes."""
+        return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def has_openai_api_key(self) -> bool:
+        """Return True when a non-empty OpenAI API key is configured."""
+        return bool(self.openai_api_key)
+
+
+def load_settings(env_path: Optional[Path] = None) -> Settings:
+    """Load environment variables from `.env` (if present) and build Settings."""
+    load_dotenv(dotenv_path=env_path or (BASE_DIR / ".env"), override=False)
+
+    raw_api_key = os.getenv("OPENAI_API_KEY")
+    openai_api_key = raw_api_key.strip() if raw_api_key and raw_api_key.strip() else None
+
+    raw_model = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL).strip()
+    llm_model = raw_model or DEFAULT_LLM_MODEL
+
+    raw_app_name = os.getenv("APP_NAME", "DataLens AI").strip()
+    app_name = raw_app_name or "DataLens AI"
+
+    raw_log_level = os.getenv("LOG_LEVEL", DEFAULT_LOG_LEVEL).strip().upper()
+    log_level = raw_log_level or DEFAULT_LOG_LEVEL
+
+    raw_data_dir = os.getenv("DATA_DIR")
+    data_dir = Path(raw_data_dir).expanduser() if raw_data_dir and raw_data_dir.strip() else BASE_DIR / "data"
+
+    return Settings(
+        app_name=app_name,
+        openai_api_key=openai_api_key,
+        llm_model=llm_model,
+        max_upload_mb=_get_int_env("MAX_UPLOAD_MB", DEFAULT_MAX_UPLOAD_MB, minimum=1),
+        allowed_chart_types=_get_csv_tuple_env("ALLOWED_CHART_TYPES", DEFAULT_ALLOWED_CHART_TYPES),
+        default_query_row_limit=_get_int_env("DEFAULT_QUERY_ROW_LIMIT", DEFAULT_QUERY_ROW_LIMIT, minimum=1),
+        log_level=log_level,
+        data_dir=data_dir,
+    )
+
+
+settings = load_settings()
+
