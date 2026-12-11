@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import re
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -129,23 +130,26 @@ class PandasQueryResult:
     execution_ms: float
 
 
+_CACHE_LOCK = threading.RLock()
 _SQL_CACHE: "OrderedDict[str, QueryResult]" = OrderedDict()
 _PANDAS_CACHE: "OrderedDict[str, PandasQueryResult]" = OrderedDict()
 
 
 def clear_query_cache() -> None:
     """Clear all cached SQL and Pandas query results."""
-    _SQL_CACHE.clear()
-    _PANDAS_CACHE.clear()
+    with _CACHE_LOCK:
+        _SQL_CACHE.clear()
+        _PANDAS_CACHE.clear()
 
 
 def _cache_put(cache: "OrderedDict[str, Any]", key: str, value: Any) -> None:
-    """Insert an entry into a bounded LRU OrderedDict cache."""
-    if key in cache:
-        cache.move_to_end(key)
-    cache[key] = value
-    while len(cache) > MAX_CACHE_ENTRIES:
-        cache.popitem(last=False)
+    """Insert an entry into a thread-safe bounded LRU OrderedDict cache."""
+    with _CACHE_LOCK:
+        if key in cache:
+            cache.move_to_end(key)
+        cache[key] = value
+        while len(cache) > MAX_CACHE_ENTRIES:
+            cache.popitem(last=False)
 
 
 def _strip_leading_sql_comments(sql: str) -> str:
@@ -172,6 +176,21 @@ def _strip_leading_sql_comments(sql: str) -> str:
     return sql[idx:]
 
 
+def _consume_quoted_sql_token(sql: str, start_idx: int) -> int:
+    """Advance past a single- or double-quoted SQL literal/identifier."""
+    quote = sql[start_idx]
+    idx = start_idx + 1
+    length = len(sql)
+    while idx < length:
+        if sql[idx] == quote and idx + 1 < length and sql[idx + 1] == quote:
+            idx += 2
+            continue
+        if sql[idx] == quote:
+            return idx + 1
+        idx += 1
+    return idx
+
+
 def _mask_sql_literals_and_comments(sql: str) -> str:
     """Replace SQL comments and quoted literals/identifiers with neutral tokens."""
     out: List[str] = []
@@ -180,13 +199,11 @@ def _mask_sql_literals_and_comments(sql: str) -> str:
 
     while idx < length:
         ch = sql[idx]
-        # Line comment
         if sql.startswith("--", idx):
             newline = sql.find("\n", idx + 2)
             out.append(" ")
             idx = length if newline == -1 else newline
             continue
-        # Block comment
         if sql.startswith("/*", idx):
             end_block = sql.find("*/", idx + 2)
             if end_block == -1:
@@ -194,31 +211,9 @@ def _mask_sql_literals_and_comments(sql: str) -> str:
             out.append(" ")
             idx = end_block + 2
             continue
-        # Single-quoted string literal
-        if ch == "'":
-            idx += 1
-            while idx < length:
-                if sql[idx] == "'" and idx + 1 < length and sql[idx + 1] == "'":
-                    idx += 2
-                    continue
-                if sql[idx] == "'":
-                    idx += 1
-                    break
-                idx += 1
-            out.append(" '' ")
-            continue
-        # Double-quoted identifier
-        if ch == '"':
-            idx += 1
-            while idx < length:
-                if sql[idx] == '"' and idx + 1 < length and sql[idx + 1] == '"':
-                    idx += 2
-                    continue
-                if sql[idx] == '"':
-                    idx += 1
-                    break
-                idx += 1
-            out.append(' "" ')
+        if ch in ("'", '"'):
+            idx = _consume_quoted_sql_token(sql, idx)
+            out.append(" '' " if ch == "'" else ' "" ')
             continue
 
         out.append(ch)
@@ -294,18 +289,9 @@ def _normalize_sql_for_cache(sql: str, max_rows: int) -> str:
     while idx < length:
         ch = sql[idx]
         if ch in ("'", '"'):
-            quote = ch
-            start = idx
-            idx += 1
-            while idx < length:
-                if sql[idx] == quote and idx + 1 < length and sql[idx + 1] == quote:
-                    idx += 2
-                    continue
-                if sql[idx] == quote:
-                    idx += 1
-                    break
-                idx += 1
-            tokens.append(sql[start:idx])
+            end_idx = _consume_quoted_sql_token(sql, idx)
+            tokens.append(sql[idx:end_idx])
+            idx = end_idx
         elif ch.isspace():
             if tokens and tokens[-1] != " ":
                 tokens.append(" ")
@@ -344,17 +330,19 @@ def execute_sql(
     schema_fingerprint = _compute_duckdb_fingerprint(con)
     cache_key = f"{schema_fingerprint}::{_normalize_sql_for_cache(cleaned_sql, effective_max_rows)}"
 
-    if use_cache and cache_key in _SQL_CACHE:
-        cached_result = _SQL_CACHE[cache_key]
-        _SQL_CACHE.move_to_end(cache_key)
-        return QueryResult(
-            dataframe=cached_result.dataframe.copy(),
-            sql_used=cached_result.sql_used,
-            row_count=cached_result.row_count,
-            truncated=cached_result.truncated,
-            cached=True,
-            execution_ms=cached_result.execution_ms,
-        )
+    if use_cache:
+        with _CACHE_LOCK:
+            cached_result = _SQL_CACHE.get(cache_key)
+            if cached_result is not None:
+                _SQL_CACHE.move_to_end(cache_key)
+                return QueryResult(
+                    dataframe=cached_result.dataframe.copy(),
+                    sql_used=cached_result.sql_used,
+                    row_count=cached_result.row_count,
+                    truncated=cached_result.truncated,
+                    cached=True,
+                    execution_ms=cached_result.execution_ms,
+                )
 
     wrapped_sql = f"SELECT * FROM ({cleaned_sql}) AS _datalens_query LIMIT {effective_max_rows + 1}"
     start_time = time.perf_counter()
@@ -470,14 +458,55 @@ def _normalize_pandas_output(
 
 
 def _compute_dfs_fingerprint(dfs: Dict[str, pd.DataFrame]) -> str:
-    """Compute a structural and content fingerprint for a dictionary of DataFrames."""
+    """Compute a structural and bounded content fingerprint for DataFrames."""
     parts = []
     for name in sorted(dfs.keys()):
         df = dfs[name]
         schema = [(str(col), str(dtype)) for col, dtype in zip(df.columns, df.dtypes)]
-        content_hash = int(pd.util.hash_pandas_object(df, index=True).sum()) if not df.empty else 0
+        if df.empty:
+            content_hash = 0
+        elif len(df) <= 2000:
+            content_hash = int(pd.util.hash_pandas_object(df, index=True).sum())
+        else:
+            sample = pd.concat([df.head(500), df.tail(500)])
+            content_hash = int(pd.util.hash_pandas_object(sample, index=True).sum())
         parts.append((name, df.shape, schema, content_hash))
     return hashlib.sha256(repr(parts).encode("utf-8")).hexdigest()
+
+
+def _run_restricted_pandas_ast(tree: ast.Module, dfs: Dict[str, pd.DataFrame]) -> Any:
+    """Execute a validated AST snippet against copied DataFrames and return the result."""
+    exec_ns: Dict[str, Any] = {
+        "__builtins__": SAFE_BUILTINS,
+        "pd": pd,
+        "np": np,
+        "dfs": {name: df.copy() for name, df in dfs.items()},
+    }
+
+    try:
+        last_stmt = tree.body[-1]
+        if isinstance(last_stmt, ast.Expr):
+            prefix_module = ast.Module(body=tree.body[:-1], type_ignores=[])
+            ast.fix_missing_locations(prefix_module)
+            if prefix_module.body:
+                exec(compile(prefix_module, "<pandas_query>", "exec"), exec_ns, exec_ns)
+
+            expr_node = ast.Expression(body=last_stmt.value)
+            ast.fix_missing_locations(expr_node)
+            return eval(compile(expr_node, "<pandas_query>", "eval"), exec_ns, exec_ns)
+
+        exec(compile(tree, "<pandas_query>", "exec"), exec_ns, exec_ns)
+        if "result" not in exec_ns:
+            raise ValueError(
+                "Pandas query must assign a `result` variable or end with an expression."
+            )
+        return exec_ns["result"]
+    except ValueError:
+        raise
+    except KeyError as exc:
+        raise RuntimeError(f"Pandas query referenced missing key/column: {exc}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Pandas query execution failed: {exc}") from exc
 
 
 def execute_pandas_query(
@@ -503,52 +532,24 @@ def execute_pandas_query(
     dfs_fingerprint = _compute_dfs_fingerprint(dfs)
     cache_key = f"{dfs_fingerprint}::{normalized_code}::limit={effective_max_rows}"
 
-    if use_cache and cache_key in _PANDAS_CACHE:
-        cached_res = _PANDAS_CACHE[cache_key]
-        _PANDAS_CACHE.move_to_end(cache_key)
-        return PandasQueryResult(
-            dataframe=cached_res.dataframe.copy(),
-            summary=dict(cached_res.summary) if cached_res.summary is not None else None,
-            result_type=cached_res.result_type,
-            code_used=cached_res.code_used,
-            row_count=cached_res.row_count,
-            truncated=cached_res.truncated,
-            cached=True,
-            execution_ms=cached_res.execution_ms,
-        )
-
-    exec_ns: Dict[str, Any] = {
-        "__builtins__": SAFE_BUILTINS,
-        "pd": pd,
-        "np": np,
-        "dfs": {name: df.copy() for name, df in dfs.items()},
-    }
+    if use_cache:
+        with _CACHE_LOCK:
+            cached_res = _PANDAS_CACHE.get(cache_key)
+            if cached_res is not None:
+                _PANDAS_CACHE.move_to_end(cache_key)
+                return PandasQueryResult(
+                    dataframe=cached_res.dataframe.copy(),
+                    summary=dict(cached_res.summary) if cached_res.summary is not None else None,
+                    result_type=cached_res.result_type,
+                    code_used=cached_res.code_used,
+                    row_count=cached_res.row_count,
+                    truncated=cached_res.truncated,
+                    cached=True,
+                    execution_ms=cached_res.execution_ms,
+                )
 
     start_time = time.perf_counter()
-    try:
-        last_stmt = tree.body[-1]
-        if isinstance(last_stmt, ast.Expr):
-            prefix_module = ast.Module(body=tree.body[:-1], type_ignores=[])
-            ast.fix_missing_locations(prefix_module)
-            if prefix_module.body:
-                exec(compile(prefix_module, "<pandas_query>", "exec"), exec_ns, exec_ns)
-
-            expr_node = ast.Expression(body=last_stmt.value)
-            ast.fix_missing_locations(expr_node)
-            raw_result = eval(compile(expr_node, "<pandas_query>", "eval"), exec_ns, exec_ns)
-        else:
-            exec(compile(tree, "<pandas_query>", "exec"), exec_ns, exec_ns)
-            if "result" not in exec_ns:
-                raise ValueError(
-                    "Pandas query must assign a `result` variable or end with an expression."
-                )
-            raw_result = exec_ns["result"]
-    except ValueError:
-        raise
-    except KeyError as exc:
-        raise RuntimeError(f"Pandas query referenced missing key/column: {exc}") from exc
-    except Exception as exc:
-        raise RuntimeError(f"Pandas query execution failed: {exc}") from exc
+    raw_result = _run_restricted_pandas_ast(tree, dfs)
     elapsed_ms = round((time.perf_counter() - start_time) * 1000.0, 3)
 
     df, summary, result_type, truncated = _normalize_pandas_output(raw_result, effective_max_rows)

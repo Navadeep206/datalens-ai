@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import duckdb
 import pandas as pd
 
+from app.utils import df_to_clean_records
+
 NUMERIC_TYPE_PREFIXES: Tuple[str, ...] = (
     "TINYINT",
     "SMALLINT",
@@ -29,9 +31,13 @@ NUMERIC_TYPE_PREFIXES: Tuple[str, ...] = (
     "NUMERIC",
 )
 DATE_TYPE_PREFIXES: Tuple[str, ...] = ("DATE", "TIMESTAMP")
-DATE_NAME_HINTS: Tuple[str, ...] = ("date", "time", "timestamp", "created", "updated", "dt")
 PURE_NUMBER_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 YEAR_MONTH_RE = re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])$")
+
+
+def _quote_ident(identifier: str) -> str:
+    """Safely double-quote a DuckDB table or column identifier."""
+    return '"' + str(identifier).replace('"', '""') + '"'
 
 
 @dataclass(frozen=True)
@@ -176,8 +182,9 @@ def _are_types_join_compatible(dtypes: Sequence[str]) -> bool:
 
 def _assert_table_exists(con: duckdb.DuckDBPyConnection, table_name: str) -> List[Tuple[str, str]]:
     """Verify table exists in DuckDB and return list of `(column_name, dtype)` tuples."""
+    quoted_table = _quote_ident(table_name)
     try:
-        rows = con.execute(f'DESCRIBE "{table_name}"').fetchall()
+        rows = con.execute(f"DESCRIBE {quoted_table}").fetchall()
     except duckdb.Error as exc:
         raise ValueError(f"Table '{table_name}' does not exist in DuckDB: {exc}") from exc
 
@@ -197,10 +204,12 @@ def _infer_varchar_date_range(
     con: duckdb.DuckDBPyConnection, table_name: str, col_name: str
 ) -> Optional[DateRangeStats]:
     """Detect and compute min/max bounds for parseable date/timestamp VARCHAR columns."""
+    quoted_table = _quote_ident(table_name)
+    quoted_col = _quote_ident(col_name)
     sample_rows = con.execute(
-        f'SELECT DISTINCT CAST("{col_name}" AS VARCHAR) AS val '
-        f'FROM "{table_name}" '
-        f'WHERE "{col_name}" IS NOT NULL AND TRIM(CAST("{col_name}" AS VARCHAR)) <> \'\' '
+        f"SELECT DISTINCT CAST({quoted_col} AS VARCHAR) AS val "
+        f"FROM {quoted_table} "
+        f"WHERE {quoted_col} IS NOT NULL AND TRIM(CAST({quoted_col} AS VARCHAR)) <> '' "
         f"LIMIT 500"
     ).fetchall()
     values = [str(row[0]).strip() for row in sample_rows if row[0] is not None]
@@ -223,7 +232,7 @@ def _infer_varchar_date_range(
 
     # If the sample passed, compute bounds across the full column when small or via DuckDB/Pandas
     all_rows = con.execute(
-        f'SELECT CAST("{col_name}" AS VARCHAR) FROM "{table_name}" WHERE "{col_name}" IS NOT NULL'
+        f"SELECT CAST({quoted_col} AS VARCHAR) FROM {quoted_table} WHERE {quoted_col} IS NOT NULL"
     ).fetchall()
     all_values = [str(row[0]).strip() for row in all_rows if row[0] is not None and str(row[0]).strip()]
     with warnings.catch_warnings():
@@ -245,7 +254,8 @@ def _compute_date_range(
     """Compute min/max date bounds for native temporal columns or parseable string dates."""
     if _is_temporal_dtype(dtype):
         min_val, max_val = con.execute(
-            f'SELECT MIN("{col_name}"), MAX("{col_name}") FROM "{table_name}"'
+            f"SELECT MIN({_quote_ident(col_name)}), MAX({_quote_ident(col_name)}) "
+            f"FROM {_quote_ident(table_name)}"
         ).fetchone()
         if min_val is None or max_val is None:
             return None
@@ -264,9 +274,10 @@ def _compute_numeric_stats(
     con: duckdb.DuckDBPyConnection, table_name: str, col_name: str
 ) -> Optional[NumericStats]:
     """Compute min, max, and mean for a numeric DuckDB column."""
+    quoted_col = _quote_ident(col_name)
     min_val, max_val, mean_val = con.execute(
-        f'SELECT MIN("{col_name}")::DOUBLE, MAX("{col_name}")::DOUBLE, AVG("{col_name}")::DOUBLE '
-        f'FROM "{table_name}"'
+        f"SELECT MIN({quoted_col})::DOUBLE, MAX({quoted_col})::DOUBLE, AVG({quoted_col})::DOUBLE "
+        f"FROM {_quote_ident(table_name)}"
     ).fetchone()
     if min_val is None or max_val is None or mean_val is None:
         return None
@@ -289,22 +300,24 @@ def compute_data_quality(
     """
     table_name = dataset.table_name if hasattr(dataset, "table_name") else str(dataset)
     schema = _assert_table_exists(con, table_name)
+    quoted_table = _quote_ident(table_name)
 
-    row_count = int(con.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()[0])
+    row_count = int(con.execute(f"SELECT COUNT(*) FROM {quoted_table}").fetchone()[0])
     column_count = len(schema)
 
     if row_count == 0:
         duplicate_row_count = 0
     else:
         distinct_row_count = int(
-            con.execute(f'SELECT COUNT(*) FROM (SELECT DISTINCT * FROM "{table_name}")').fetchone()[0]
+            con.execute(f"SELECT COUNT(*) FROM (SELECT DISTINCT * FROM {quoted_table})").fetchone()[0]
         )
         duplicate_row_count = max(0, row_count - distinct_row_count)
 
     columns_quality: Dict[str, ColumnQuality] = {}
     for col_name, dtype in schema:
+        quoted_col = _quote_ident(col_name)
         non_null_count, distinct_count = con.execute(
-            f'SELECT COUNT("{col_name}"), COUNT(DISTINCT "{col_name}") FROM "{table_name}"'
+            f"SELECT COUNT({quoted_col}), COUNT(DISTINCT {quoted_col}) FROM {quoted_table}"
         ).fetchone()
         missing_count = max(0, row_count - int(non_null_count))
         missing_pct = round((missing_count / row_count) * 100.0, 2) if row_count > 0 else 0.0
@@ -462,15 +475,28 @@ def _resolve_entry_metadata(
     table_name = str(item)
     schema = _assert_table_exists(con, table_name)
     columns = {col: dtype for col, dtype in schema}
-    sample_df = con.execute(f'SELECT * FROM "{table_name}" LIMIT 3').df()
-    sample_rows = [
-        {
-            col: (None if pd.isna(val) else (val.item() if hasattr(val, "item") else val))
-            for col, val in row.items()
-        }
-        for row in sample_df.to_dict(orient="records")
-    ]
+    sample_df = con.execute(f"SELECT * FROM {_quote_ident(table_name)} LIMIT 3").df()
+    sample_rows = df_to_clean_records(sample_df, max_rows=3)
     return table_name, f"{table_name}.csv", columns, sample_rows
+
+
+def pick_primary_date_column(entry: TableCatalogEntry) -> Optional[str]:
+    """Select the first full-date temporal column suitable for time-series analysis."""
+    for col_name, col_q in entry.quality.columns.items():
+        if col_q.date_range is not None and not YEAR_MONTH_RE.match(col_q.date_range.min):
+            return col_name
+    return None
+
+
+def select_primary_table(
+    catalog: DataCatalog, table_name: Optional[str] = None
+) -> Optional[TableCatalogEntry]:
+    """Select a specific catalog table or default to the largest loaded table."""
+    if not catalog.tables:
+        return None
+    if table_name is not None:
+        return next((t for t in catalog.tables if t.table_name == table_name), None)
+    return max(catalog.tables, key=lambda t: t.row_count)
 
 
 def build_data_catalog(

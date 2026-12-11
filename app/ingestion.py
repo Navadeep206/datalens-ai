@@ -14,6 +14,7 @@ import duckdb
 import pandas as pd
 
 from app.config import settings
+from app.utils import df_to_clean_records
 
 SUPPORTED_ENCODINGS: Tuple[str, ...] = ("utf-8-sig", "utf-8", "cp1252", "latin1")
 CANDIDATE_DELIMITERS = ",;\t|"
@@ -258,22 +259,9 @@ def _parse_csv_text(text: str, delimiter: str, filename: str) -> pd.DataFrame:
     return df
 
 
-def _to_python_scalar(value: Any) -> Any:
-    """Convert Pandas/NumPy scalar values into clean Python primitives."""
-    if value is None or pd.isna(value):
-        return None
-    if hasattr(value, "item"):
-        return value.item()
-    return value
-
-
 def _extract_sample_rows(df: pd.DataFrame, sample_size: int) -> List[Dict[str, Any]]:
     """Return up to `sample_size` rows as dictionaries with native Python values."""
-    head_df = df.head(max(0, sample_size))
-    return [
-        {col: _to_python_scalar(val) for col, val in row.items()}
-        for row in head_df.to_dict(orient="records")
-    ]
+    return df_to_clean_records(df, max_rows=sample_size)
 
 
 def _register_dataframe_in_duckdb(

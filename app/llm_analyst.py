@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import duckdb
@@ -13,9 +13,20 @@ from google import genai
 from google.genai import types
 
 from app.anomalies import AnomalyReport, run_anomaly_scan
-from app.catalog import DataCatalog, YEAR_MONTH_RE, build_data_catalog
+from app.catalog import (
+    DataCatalog,
+    build_data_catalog,
+    pick_primary_date_column,
+    select_primary_table,
+)
+from app.charts import normalize_chart_spec
 from app.config import settings
-from app.query_engine import QueryResult, execute_sql
+from app.query_engine import (
+    QueryResult,
+    _validate_pandas_ast,
+    execute_pandas_query,
+    execute_sql,
+)
 
 ALLOWED_LLM_CHART_TYPES = frozenset({"bar", "line", "pie", "scatter"})
 MAX_SQL_RETRIES = 2
@@ -109,47 +120,20 @@ def validate_chart_spec(
     df: Optional[pd.DataFrame],
     allowed_types: Optional[Sequence[str]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Validate a chart spec against allowed chart types and DataFrame columns."""
-    if not isinstance(chart_spec, dict) or df is None or df.empty:
+    """Validate a chart spec against allowed LLM chart types and DataFrame columns."""
+    configured = {t.lower() for t in (allowed_types or settings.allowed_chart_types)}
+    effective_allowed = sorted(ALLOWED_LLM_CHART_TYPES.intersection(configured)) or sorted(
+        ALLOWED_LLM_CHART_TYPES
+    )
+    try:
+        return normalize_chart_spec(
+            chart_spec=chart_spec,
+            df=df,
+            allowed_types=effective_allowed,
+            require_y=True,
+        )
+    except ValueError:
         return None
-
-    configured_allowed = set(t.lower() for t in (allowed_types or settings.allowed_chart_types))
-    effective_allowed = ALLOWED_LLM_CHART_TYPES.intersection(configured_allowed)
-    if not effective_allowed:
-        effective_allowed = set(ALLOWED_LLM_CHART_TYPES)
-
-    chart_type = str(chart_spec.get("type", "")).strip().lower()
-    if chart_type not in effective_allowed:
-        return None
-
-    col_lookup = {str(col).lower(): str(col) for col in df.columns}
-    raw_x = chart_spec.get("x")
-    raw_y = chart_spec.get("y")
-    if not isinstance(raw_x, str) or not isinstance(raw_y, str):
-        return None
-
-    resolved_x = col_lookup.get(raw_x.strip().lower())
-    resolved_y = col_lookup.get(raw_y.strip().lower())
-    if resolved_x is None or resolved_y is None:
-        return None
-
-    validated: Dict[str, Any] = {
-        "type": chart_type,
-        "x": resolved_x,
-        "y": resolved_y,
-    }
-
-    raw_color = chart_spec.get("color")
-    if isinstance(raw_color, str) and raw_color.strip():
-        resolved_color = col_lookup.get(raw_color.strip().lower())
-        if resolved_color is not None:
-            validated["color"] = resolved_color
-
-    raw_title = chart_spec.get("title")
-    if isinstance(raw_title, str) and raw_title.strip():
-        validated["title"] = raw_title.strip()
-
-    return validated
 
 
 def _normalize_optional_str(value: Any) -> Optional[str]:
@@ -345,21 +329,13 @@ def _pick_anomaly_target_from_catalog(
 ) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
     """Select the primary DataFrame and optional date column for anomaly scanning."""
     if catalog is not None and catalog.tables:
-        # Prefer the largest table with numeric columns
-        ranked = sorted(catalog.tables, key=lambda t: t.row_count, reverse=True)
-        chosen_entry = ranked[0]
-        table_name = chosen_entry.table_name
-
-        date_col: Optional[str] = None
-        for col_name, col_q in chosen_entry.quality.columns.items():
-            if col_q.date_range is not None and not YEAR_MONTH_RE.match(col_q.date_range.min):
-                date_col = col_name
-                break
-
-        if dfs and table_name in dfs:
-            return dfs[table_name], date_col
-        df = con.execute(f'SELECT * FROM "{table_name}"').df()
-        return df, date_col
+        chosen_entry = select_primary_table(catalog)
+        if chosen_entry is not None:
+            table_name = chosen_entry.table_name
+            date_col = pick_primary_date_column(chosen_entry)
+            if dfs and table_name in dfs:
+                return dfs[table_name], date_col
+            return con.execute(f'SELECT * FROM "{table_name}"').df(), date_col
 
     if dfs:
         first_name = next(iter(dfs))
@@ -369,6 +345,22 @@ def _pick_anomaly_target_from_catalog(
     if not tables:
         return None, None
     return con.execute(f'SELECT * FROM "{tables[0]}"').df(), None
+
+
+def _verify_pandas_code(
+    pandas_code: Optional[str], dfs: Optional[Dict[str, pd.DataFrame]]
+) -> Optional[str]:
+    """Verify planned Pandas snippet via AST (and execution when DataFrames are available)."""
+    if not pandas_code:
+        return None
+    try:
+        if dfs:
+            execute_pandas_query(dfs, pandas_code)
+        else:
+            _validate_pandas_ast(pandas_code)
+        return pandas_code
+    except (ValueError, RuntimeError):
+        return None
 
 
 def _split_messages_for_gemini(messages: Sequence[Dict[str, str]]) -> Tuple[Optional[str], str]:
@@ -554,6 +546,7 @@ class LLMAnalyst:
             plan.chart,
             query_result.dataframe if query_result is not None else None,
         )
+        verified_pandas = _verify_pandas_code(plan.pandas_code, dfs)
 
         # Step 2b: Synthesize grounded answer, insights, and reasoning
         synth_messages = _build_synthesis_messages(
@@ -575,7 +568,7 @@ class LLMAnalyst:
             answer=answer,
             insights=insights,
             sql=query_result.sql_used if query_result is not None else plan.sql,
-            pandas_code=plan.pandas_code,
+            pandas_code=verified_pandas,
             chart=validated_chart,
             reasoning=reasoning,
             needs_anomaly_scan=plan.needs_anomaly_scan,

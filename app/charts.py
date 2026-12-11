@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 import pandas as pd
 import plotly.express as px
@@ -15,6 +15,15 @@ SUPPORTED_PLOTLY_TYPES = frozenset(
 )
 DEFAULT_TEMPLATE = "plotly_dark"
 COLOR_PALETTE = ["#6366F1", "#22D3EE", "#10B981", "#F59E0B", "#EC4899", "#A855F7"]
+
+_XY_CHART_BUILDERS: Dict[str, Tuple[Callable[..., go.Figure], Dict[str, Any]]] = {
+    "bar": (px.bar, {}),
+    "line": (px.line, {"markers": True}),
+    "scatter": (px.scatter, {}),
+    "area": (px.area, {}),
+    "box": (px.box, {}),
+    "histogram": (px.histogram, {}),
+}
 
 
 def _resolve_column(df: pd.DataFrame, col_name: Any, required: bool = True) -> Optional[str]:
@@ -40,6 +49,49 @@ def _resolve_column(df: pd.DataFrame, col_name: Any, required: bool = True) -> O
             )
         return None
     return resolved
+
+
+def normalize_chart_spec(
+    chart_spec: Any,
+    df: Optional[pd.DataFrame],
+    allowed_types: Optional[Sequence[str]] = None,
+    require_y: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Validate and normalize a chart spec against allowed types and DataFrame columns."""
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        raise ValueError("Cannot build chart from an empty DataFrame.")
+    if not isinstance(chart_spec, dict):
+        raise ValueError("chart_spec must be a dictionary.")
+
+    configured = {
+        str(t).strip().lower() for t in (allowed_types or settings.allowed_chart_types)
+    }
+    effective_allowed = SUPPORTED_PLOTLY_TYPES.intersection(configured)
+    if not effective_allowed:
+        effective_allowed = set(SUPPORTED_PLOTLY_TYPES)
+
+    chart_type = str(chart_spec.get("type", "")).strip().lower()
+    if chart_type not in effective_allowed:
+        raise ValueError(
+            f"Unsupported chart type '{chart_type}'. Allowed types: {sorted(effective_allowed)}."
+        )
+
+    x_col = _resolve_column(df, chart_spec.get("x"), required=True)
+    y_needed = (chart_type != "histogram") if require_y is None else require_y
+    y_col = _resolve_column(df, chart_spec.get("y"), required=y_needed)
+    color_col = _resolve_column(df, chart_spec.get("color"), required=False)
+
+    normalized: Dict[str, Any] = {"type": chart_type, "x": x_col}
+    if y_col is not None:
+        normalized["y"] = y_col
+    if color_col is not None:
+        normalized["color"] = color_col
+
+    raw_title = chart_spec.get("title")
+    if isinstance(raw_title, str) and raw_title.strip():
+        normalized["title"] = raw_title.strip()
+
+    return normalized
 
 
 def _apply_standard_layout(fig: go.Figure, title: Optional[str]) -> go.Figure:
@@ -70,7 +122,11 @@ def _apply_standard_layout(fig: go.Figure, title: Optional[str]) -> go.Figure:
         hovermode="closest",
         autosize=True,
     )
-    fig.update_xaxes(showgrid=False, linecolor="rgba(148,163,184,0.2)", tickfont=dict(color="#94A3B8"))
+    fig.update_xaxes(
+        showgrid=False,
+        linecolor="rgba(148,163,184,0.2)",
+        tickfont=dict(color="#94A3B8"),
+    )
     fig.update_yaxes(
         gridcolor="rgba(148,163,184,0.12)",
         zerolinecolor="rgba(148,163,184,0.2)",
@@ -84,76 +140,15 @@ def build_chart(
     chart_spec: Dict[str, Any],
     allowed_types: Optional[Sequence[str]] = None,
 ) -> go.Figure:
-    """Build an interactive Plotly figure from a validated DataFrame and chart specification.
+    """Build an interactive Plotly figure from a validated DataFrame and chart specification."""
+    spec = normalize_chart_spec(chart_spec, df, allowed_types=allowed_types)
+    chart_type = spec["type"]
+    x_col = spec["x"]
+    y_col = spec.get("y")
+    color_col = spec.get("color")
+    title = spec.get("title")
 
-    Args:
-        df: Query result DataFrame to visualize.
-        chart_spec: Dictionary containing `type`, `x`, optional `y`, `color`, and `title`.
-        allowed_types: Optional override of allowed chart type strings.
-
-    Returns:
-        Configured `plotly.graph_objects.Figure`.
-
-    Raises:
-        ValueError: If `df` is empty, `chart_spec` is invalid, or columns are missing.
-    """
-    if not isinstance(df, pd.DataFrame) or df.empty:
-        raise ValueError("Cannot build chart from an empty DataFrame.")
-    if not isinstance(chart_spec, dict):
-        raise ValueError("chart_spec must be a dictionary.")
-
-    configured = {
-        str(t).strip().lower() for t in (allowed_types or settings.allowed_chart_types)
-    }
-    effective_allowed = SUPPORTED_PLOTLY_TYPES.intersection(configured)
-    if not effective_allowed:
-        effective_allowed = set(SUPPORTED_PLOTLY_TYPES)
-
-    chart_type = str(chart_spec.get("type", "")).strip().lower()
-    if chart_type not in effective_allowed:
-        raise ValueError(
-            f"Unsupported chart type '{chart_type}'. Allowed types: {sorted(effective_allowed)}."
-        )
-
-    x_col = _resolve_column(df, chart_spec.get("x"), required=True)
-    y_required = chart_type != "histogram"
-    y_col = _resolve_column(df, chart_spec.get("y"), required=y_required)
-    color_col = _resolve_column(df, chart_spec.get("color"), required=False)
-
-    raw_title = chart_spec.get("title")
-    title = str(raw_title).strip() if isinstance(raw_title, str) and raw_title.strip() else None
-
-    if chart_type == "bar":
-        fig = px.bar(
-            df, x=x_col, y=y_col, color=color_col, title=title, color_discrete_sequence=COLOR_PALETTE
-        )
-    elif chart_type == "line":
-        fig = px.line(
-            df,
-            x=x_col,
-            y=y_col,
-            color=color_col,
-            markers=True,
-            title=title,
-            color_discrete_sequence=COLOR_PALETTE,
-        )
-    elif chart_type == "scatter":
-        fig = px.scatter(
-            df, x=x_col, y=y_col, color=color_col, title=title, color_discrete_sequence=COLOR_PALETTE
-        )
-    elif chart_type == "area":
-        fig = px.area(
-            df, x=x_col, y=y_col, color=color_col, title=title, color_discrete_sequence=COLOR_PALETTE
-        )
-    elif chart_type == "box":
-        fig = px.box(
-            df, x=x_col, y=y_col, color=color_col, title=title, color_discrete_sequence=COLOR_PALETTE
-        )
-    elif chart_type == "histogram":
-        fig = px.histogram(
-            df, x=x_col, y=y_col, color=color_col, title=title, color_discrete_sequence=COLOR_PALETTE
-        )
-    elif chart_type == "pie":
+    if chart_type == "pie":
         fig = px.pie(
             df,
             names=x_col,
@@ -164,7 +159,16 @@ def build_chart(
             color_discrete_sequence=COLOR_PALETTE,
         )
     else:
-        raise ValueError(f"Unsupported chart type '{chart_type}'.")
+        builder_fn, extra_kwargs = _XY_CHART_BUILDERS[chart_type]
+        fig = builder_fn(
+            df,
+            x=x_col,
+            y=y_col,
+            color=color_col,
+            title=title,
+            color_discrete_sequence=COLOR_PALETTE,
+            **extra_kwargs,
+        )
 
     return _apply_standard_layout(fig, title)
 

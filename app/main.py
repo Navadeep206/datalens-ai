@@ -16,9 +16,14 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.anomalies import run_anomaly_scan  # noqa: E402
-from app.catalog import YEAR_MONTH_RE, DataCatalog, TableCatalogEntry  # noqa: E402
+from app.catalog import (  # noqa: E402
+    DataCatalog,
+    TableCatalogEntry,
+    pick_primary_date_column,
+    select_primary_table,
+)
 from app.charts import build_chart_safe  # noqa: E402
-from app.config import settings  # noqa: E402
+from app.config import Settings, load_settings, settings  # noqa: E402
 from app.llm_analyst import AnalystResponse, LLMAnalyst  # noqa: E402
 from app.query_engine import execute_sql  # noqa: E402
 from app.session_manager import (  # noqa: E402
@@ -235,14 +240,6 @@ def build_session_markdown_report(
     return "\n".join(lines)
 
 
-def _pick_primary_date_column(entry: TableCatalogEntry) -> Optional[str]:
-    """Find a date-like column suitable for time-series anomaly scanning."""
-    for col_name, col_q in entry.quality.columns.items():
-        if col_q.date_range is not None and not YEAR_MONTH_RE.match(col_q.date_range.min):
-            return col_name
-    return None
-
-
 def run_manual_anomaly_scan_turn(
     state: MutableMapping[str, Any],
     table_name: Optional[str] = None,
@@ -250,16 +247,14 @@ def run_manual_anomaly_scan_turn(
 ) -> AnalystResponse:
     """Run deterministic anomaly detection directly and record an assistant turn."""
     catalog: DataCatalog = state["catalog"]
-    if not catalog.tables:
-        raise ValueError("No datasets are loaded.")
+    target_entry = select_primary_table(catalog, table_name=table_name)
+    if target_entry is None:
+        raise ValueError(
+            f"Dataset '{table_name}' is not loaded." if table_name else "No datasets are loaded."
+        )
 
-    target_entry = (
-        next((t for t in catalog.tables if t.table_name == table_name), catalog.tables[0])
-        if table_name
-        else max(catalog.tables, key=lambda t: t.row_count)
-    )
     df = state["dfs"][target_entry.table_name]
-    date_col = _pick_primary_date_column(target_entry)
+    date_col = pick_primary_date_column(target_entry)
     report = run_anomaly_scan(df, date_col=date_col, method=method)
 
     total = report.summary["total_anomalies"]
@@ -332,128 +327,162 @@ def _fetch_full_result_df(turn: Dict[str, Any], state: MutableMapping[str, Any])
     return None
 
 
-def _render_sidebar(state: MutableMapping[str, Any]) -> Optional[str]:
-    """Render clean dataset controls, quality cards, and export actions in the sidebar."""
-    with st.sidebar:
-        st.markdown(f"### 📊 {html.escape(settings.app_name)}")
-        st.caption(f"Model `{settings.llm_model}` · Limit {settings.max_upload_mb} MB")
+def _render_api_key_controls(active_settings: Settings) -> Optional[str]:
+    """Render Gemini API key status pill and optional key override input."""
+    status_slot = st.empty()
+    api_key_override = ""
 
-        api_key_override = ""
-        key_configured = settings.has_gemini_api_key
-        if key_configured:
-            st.markdown('<span class="dl-pill dl-pill-ok">● Gemini Connected</span>', unsafe_allow_html=True)
-            with st.expander("API Key Settings", expanded=False):
-                api_key_override = st.text_input(
-                    "Override Gemini API Key",
-                    type="password",
-                    placeholder="Using GEMINI_API_KEY from .env",
-                ).strip()
-        else:
-            st.markdown('<span class="dl-pill dl-pill-warn">● API Key Needed</span>', unsafe_allow_html=True)
+    if active_settings.has_gemini_api_key:
+        status_slot.markdown(
+            '<span class="dl-pill dl-pill-ok">● Gemini Connected</span>',
+            unsafe_allow_html=True,
+        )
+        with st.expander("API Key Settings", expanded=False):
             api_key_override = st.text_input(
-                "Gemini API Key",
+                "Override Gemini API Key",
                 type="password",
-                placeholder="Paste key or set GEMINI_API_KEY in .env",
-                help="Data Explorer, SQL Workbench, and Anomaly Scans work without an API key.",
+                placeholder="Using GEMINI_API_KEY from .env",
             ).strip()
+        return api_key_override or None
 
-        st.markdown("---")
-        st.markdown("**Data Sources**")
+    api_key_override = st.text_input(
+        "Gemini API Key",
+        type="password",
+        placeholder="Paste key or set GEMINI_API_KEY in .env",
+        help="Data Explorer, SQL Workbench, and Anomaly Scans work without an API key.",
+    ).strip()
+    if api_key_override:
+        status_slot.markdown(
+            '<span class="dl-pill dl-pill-ok">● Gemini Key Entered</span>',
+            unsafe_allow_html=True,
+        )
+    else:
+        status_slot.markdown(
+            '<span class="dl-pill dl-pill-warn">● API Key Needed</span>',
+            unsafe_allow_html=True,
+        )
+    return api_key_override or None
 
-        uploaded_files = st.file_uploader(
-            "Upload CSV files",
-            type=["csv"],
-            accept_multiple_files=True,
-            label_visibility="collapsed",
-            help=f"Upload one or more CSV files (up to {settings.max_upload_mb} MB each).",
+
+def _render_dataset_controls(state: MutableMapping[str, Any], active_settings: Settings) -> None:
+    """Render CSV upload, sample data loader, and loaded table cards."""
+    st.markdown("**Data Sources**")
+    uploaded_files = st.file_uploader(
+        "Upload CSV files",
+        type=["csv"],
+        accept_multiple_files=True,
+        label_visibility="collapsed",
+        help=f"Upload one or more CSV files (up to {active_settings.max_upload_mb} MB each).",
+    )
+
+    if uploaded_files:
+        upload_sig = tuple((f.name, getattr(f, "size", None)) for f in uploaded_files)
+        if state.get("_last_upload_sig") != upload_sig:
+            batch = load_datasets_into_session(uploaded_files, state=state)
+            state["_last_upload_sig"] = upload_sig
+            state["_last_batch_errors"] = batch.errors
+            state["_last_batch_warnings"] = batch.warnings
+    else:
+        state.pop("_last_upload_sig", None)
+
+    sample_paths = get_sample_data_paths(active_settings.data_dir)
+    if sample_paths:
+        if st.button(
+            "Load Sample Data",
+            width="stretch",
+            type="secondary" if state["catalog"].tables else "primary",
+            help="Load sales_data.csv & regional_targets.csv",
+        ):
+            batch = load_datasets_into_session(sample_paths, state=state)
+            state["_last_batch_errors"] = batch.errors
+            state["_last_batch_warnings"] = batch.warnings
+            st.rerun()
+
+    for fname, err_msg in (state.get("_last_batch_errors") or {}).items():
+        st.error(f"**{fname}**: {err_msg}")
+    for warn_msg in state.get("_last_batch_warnings") or []:
+        st.warning(warn_msg)
+
+    catalog: DataCatalog = state["catalog"]
+    if not catalog.tables:
+        st.caption("No CSV datasets loaded yet.")
+        return
+
+    st.markdown(f"**Loaded Tables ({catalog.table_count})**")
+    for entry in catalog.tables:
+        total_missing = sum(c.missing_count for c in entry.quality.columns.values())
+        dups = entry.quality.duplicate_row_count
+        health_pill = (
+            '<span class="dl-pill dl-pill-ok">Clean</span>'
+            if total_missing == 0 and dups == 0
+            else f'<span class="dl-pill dl-pill-warn">{total_missing} null · {dups} dup</span>'
+        )
+        st.markdown(
+            f"""
+            <div class="dl-table-card">
+                <div class="dl-table-name">{html.escape(entry.table_name)} {health_pill}</div>
+                <div class="dl-table-meta">{html.escape(entry.filename)} · {entry.row_count:,} rows · {entry.column_count} cols</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
-        if uploaded_files:
-            upload_sig = tuple((f.name, getattr(f, "size", None)) for f in uploaded_files)
-            if state.get("_last_upload_sig") != upload_sig:
-                batch = load_datasets_into_session(uploaded_files, state=state)
-                state["_last_upload_sig"] = upload_sig
-                state["_last_batch_errors"] = batch.errors
-                state["_last_batch_warnings"] = batch.warnings
-        else:
-            state.pop("_last_upload_sig", None)
+    if catalog.join_keys:
+        join_labels = ", ".join(html.escape(jk.column_name) for jk in catalog.join_keys)
+        st.markdown(
+            f'<span class="dl-pill dl-pill-accent">Join key: {join_labels}</span>',
+            unsafe_allow_html=True,
+        )
 
-        sample_paths = get_sample_data_paths()
-        if sample_paths:
-            if st.button(
-                "Load Sample Data",
-                width="stretch",
-                type="secondary" if state["catalog"].tables else "primary",
-                help="Load sales_data.csv & regional_targets.csv",
-            ):
-                batch = load_datasets_into_session(sample_paths, state=state)
-                state["_last_batch_errors"] = batch.errors
-                state["_last_batch_warnings"] = batch.warnings
-                st.rerun()
 
-        for fname, err_msg in (state.get("_last_batch_errors") or {}).items():
-            st.error(f"**{fname}**: {err_msg}")
-        for warn_msg in state.get("_last_batch_warnings") or []:
-            st.warning(warn_msg)
+def _render_sidebar_actions(state: MutableMapping[str, Any], active_settings: Settings) -> None:
+    """Render anomaly scan, reset, and Markdown report export controls."""
+    catalog: DataCatalog = state["catalog"]
+    if catalog.tables:
+        st.markdown("---")
+        if st.button("Run Anomaly Scan", width="stretch"):
+            run_manual_anomaly_scan_turn(state=state)
+            st.rerun()
 
-        catalog: DataCatalog = state["catalog"]
-        if catalog.tables:
-            st.markdown(f"**Loaded Tables ({catalog.table_count})**")
-            for entry in catalog.tables:
-                total_missing = sum(c.missing_count for c in entry.quality.columns.values())
-                dups = entry.quality.duplicate_row_count
-                health_pill = (
-                    '<span class="dl-pill dl-pill-ok">Clean</span>'
-                    if total_missing == 0 and dups == 0
-                    else f'<span class="dl-pill dl-pill-warn">{total_missing} null · {dups} dup</span>'
-                )
-                st.markdown(
-                    f"""
-                    <div class="dl-table-card">
-                        <div class="dl-table-name">{html.escape(entry.table_name)} {health_pill}</div>
-                        <div class="dl-table-meta">{html.escape(entry.filename)} · {entry.row_count:,} rows · {entry.column_count} cols</div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("Clear Chat", width="stretch", disabled=not state["messages"]):
+            clear_chat(state=state)
+            st.rerun()
+    with col2:
+        if st.button("Clear Data", width="stretch", disabled=not catalog.tables):
+            clear_datasets(state=state)
+            state.pop("_last_batch_errors", None)
+            state.pop("_last_batch_warnings", None)
+            st.rerun()
 
-            if catalog.join_keys:
-                join_labels = ", ".join(html.escape(jk.column_name) for jk in catalog.join_keys)
-                st.markdown(
-                    f'<span class="dl-pill dl-pill-accent">Join key: {join_labels}</span>',
-                    unsafe_allow_html=True,
-                )
+    if state["messages"]:
+        report_md = build_session_markdown_report(
+            state["messages"], catalog, app_name=active_settings.app_name
+        )
+        st.download_button(
+            "Download Session Summary (.md)",
+            data=report_md,
+            file_name="datalens_session_summary.md",
+            mime="text/markdown",
+            width="stretch",
+        )
 
-            st.markdown("---")
-            if st.button("Run Anomaly Scan", width="stretch"):
-                run_manual_anomaly_scan_turn(state=state)
-                st.rerun()
-        else:
-            st.caption("No CSV datasets loaded yet.")
 
-        col1, col2 = st.columns(2)
-        with col1:
-            if st.button("Clear Chat", width="stretch", disabled=not state["messages"]):
-                clear_chat(state=state)
-                st.rerun()
-        with col2:
-            if st.button("Clear Data", width="stretch", disabled=not catalog.tables):
-                clear_datasets(state=state)
-                state.pop("_last_batch_errors", None)
-                state.pop("_last_batch_warnings", None)
-                st.rerun()
-
-        if state["messages"]:
-            report_md = build_session_markdown_report(state["messages"], catalog)
-            st.download_button(
-                "Download Session Summary (.md)",
-                data=report_md,
-                file_name="datalens_session_summary.md",
-                mime="text/markdown",
-                width="stretch",
-            )
-
-    return api_key_override or None
+def _render_sidebar(
+    state: MutableMapping[str, Any], active_settings: Settings
+) -> Optional[str]:
+    """Render clean dataset controls, quality cards, and export actions in the sidebar."""
+    with st.sidebar:
+        st.markdown(f"### 📊 {html.escape(active_settings.app_name)}")
+        st.caption(
+            f"Model `{active_settings.llm_model}` · Limit {active_settings.max_upload_mb} MB"
+        )
+        api_key_override = _render_api_key_controls(active_settings)
+        st.markdown("---")
+        _render_dataset_controls(state, active_settings)
+        _render_sidebar_actions(state, active_settings)
+    return api_key_override
 
 
 def _render_kpi_strip(catalog: DataCatalog) -> None:
@@ -631,7 +660,7 @@ def _render_sql_workbench_tab(state: MutableMapping[str, Any]) -> None:
             )
 
 
-def _render_empty_onboarding(state: MutableMapping[str, Any]) -> None:
+def _render_empty_onboarding() -> None:
     """Render a clean onboarding card when no CSV datasets are loaded yet."""
     st.markdown(
         """
@@ -656,22 +685,23 @@ def _render_empty_onboarding(state: MutableMapping[str, Any]) -> None:
 
 def main() -> None:
     """Render the DataLens AI Streamlit application."""
+    active_settings = load_settings()
     st.set_page_config(
-        page_title=settings.app_name,
+        page_title=active_settings.app_name,
         page_icon="📊",
         layout="wide",
     )
     _inject_custom_css()
 
     state = ensure_session_state()
-    api_key_override = _render_sidebar(state)
+    api_key_override = _render_sidebar(state, active_settings)
 
-    st.markdown(f"# 📊 {html.escape(settings.app_name)}")
+    st.markdown(f"# 📊 {html.escape(active_settings.app_name)}")
     st.caption("Conversational DuckDB & Gemini Analytics · Verified SQL · Interactive Plotly Charts · Anomaly Detection")
 
     catalog: DataCatalog = state["catalog"]
     if not catalog.tables:
-        _render_empty_onboarding(state)
+        _render_empty_onboarding()
         return
 
     _render_kpi_strip(catalog)
@@ -712,7 +742,10 @@ def main() -> None:
             with st.chat_message("assistant"):
                 with st.status("Planning & verifying query with Gemini + DuckDB...", expanded=True) as status:
                     try:
-                        analyst = LLMAnalyst(api_key=api_key_override)
+                        analyst = LLMAnalyst(
+                            api_key=api_key_override or active_settings.gemini_api_key,
+                            model=active_settings.llm_model,
+                        )
                         run_conversational_turn(active_prompt, analyst=analyst, state=state)
                         status.update(label="Analysis complete", state="complete", expanded=False)
                     except ValueError as exc:

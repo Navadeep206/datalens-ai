@@ -6,7 +6,6 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, MutableMapping, Optional, Sequence
 
 import duckdb
-import pandas as pd
 
 from app.anomalies import AnomalyReport
 from app.catalog import DataCatalog, build_data_catalog
@@ -18,6 +17,7 @@ from app.ingestion import (
 )
 from app.llm_analyst import AnalystResponse, LLMAnalyst
 from app.query_engine import QueryResult, clear_query_cache
+from app.utils import df_to_clean_records
 
 MAX_PREVIEW_ROWS = 5
 MAX_ANOMALY_RECORDS = 10
@@ -97,24 +97,11 @@ def _serialize_result_preview(
         return None
 
     df = query_result.dataframe
-    preview_df = df.head(max(0, max_rows))
-    sample_rows: List[Dict[str, Any]] = []
-    for row in preview_df.to_dict(orient="records"):
-        clean_row: Dict[str, Any] = {}
-        for col, val in row.items():
-            if val is None or pd.isna(val):
-                clean_row[str(col)] = None
-            elif hasattr(val, "item"):
-                clean_row[str(col)] = val.item()
-            else:
-                clean_row[str(col)] = val
-        sample_rows.append(clean_row)
-
     return {
         "columns": [str(c) for c in df.columns],
         "row_count": query_result.row_count,
         "truncated": query_result.truncated,
-        "sample_rows": sample_rows,
+        "sample_rows": df_to_clean_records(df, max_rows=max_rows),
     }
 
 

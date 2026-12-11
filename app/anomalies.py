@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from app.utils import is_numeric_metric_series, to_native_scalar
+
 SUPPORTED_NUMERIC_METHODS = frozenset({"iqr", "zscore"})
 SUPPORTED_FREQS = frozenset({"D", "W", "M"})
 CONTEXT_COLUMN_CANDIDATES: Tuple[str, ...] = (
@@ -89,28 +91,17 @@ def _select_numeric_columns(df: pd.DataFrame, columns: Optional[Sequence[str]]) 
         return [
             str(col)
             for col in df.columns
-            if pd.api.types.is_numeric_dtype(df[col])
-            and not pd.api.types.is_bool_dtype(df[col])
-            and not _is_id_like_column(str(col))
+            if is_numeric_metric_series(df[col]) and not _is_id_like_column(str(col))
         ]
 
     selected: List[str] = []
     for col in columns:
         if col not in df.columns:
             raise ValueError(f"Column '{col}' not found in DataFrame.")
-        if not pd.api.types.is_numeric_dtype(df[col]) or pd.api.types.is_bool_dtype(df[col]):
+        if not is_numeric_metric_series(df[col]):
             raise ValueError(f"Column '{col}' is not numeric and cannot be scanned for outliers.")
         selected.append(str(col))
     return selected
-
-
-def _to_native(val: Any) -> Any:
-    """Convert NumPy/Pandas scalar values into clean Python primitives."""
-    if val is None or pd.isna(val):
-        return None
-    if hasattr(val, "item"):
-        return val.item()
-    return val
 
 
 def _extract_row_context(row: pd.Series, target_col: str) -> Dict[str, Any]:
@@ -118,7 +109,7 @@ def _extract_row_context(row: pd.Series, target_col: str) -> Dict[str, Any]:
     context: Dict[str, Any] = {}
     for cand in CONTEXT_COLUMN_CANDIDATES:
         if cand != target_col and cand in row.index:
-            val = _to_native(row[cand])
+            val = to_native_scalar(row[cand])
             if val is not None:
                 context[cand] = val
     return context
@@ -300,42 +291,10 @@ def detect_numeric_anomalies(
     return all_findings[:max_findings]
 
 
-def detect_timeseries_anomalies(
-    df: pd.DataFrame,
-    date_col: str,
-    value_col: str,
-    freq: str = "M",
-    z_threshold: float = 2.0,
-) -> List[TimeSeriesAnomaly]:
-    """Aggregate a metric over time periods and flag sharp spikes or drops.
-
-    Args:
-        df: Input DataFrame.
-        date_col: Name of the date or timestamp column.
-        value_col: Name of the numeric column to aggregate (`SUM` per period).
-        freq: Period frequency (`"D"`, `"W"`, or `"M"`).
-        z_threshold: Z-score threshold above which a period is flagged.
-    """
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("`df` must be a pandas DataFrame.")
-    if date_col not in df.columns:
-        raise ValueError(f"Date column '{date_col}' not found in DataFrame.")
-    if value_col not in df.columns:
-        raise ValueError(f"Value column '{value_col}' not found in DataFrame.")
-    if not pd.api.types.is_numeric_dtype(df[value_col]) or pd.api.types.is_bool_dtype(df[value_col]):
-        raise ValueError(f"Value column '{value_col}' must be numeric.")
-
-    normalized_freq = freq.strip().upper()
-    if normalized_freq not in SUPPORTED_FREQS:
-        raise ValueError(
-            f"Unsupported frequency '{freq}'. Supported frequencies: {sorted(SUPPORTED_FREQS)}."
-        )
-    if z_threshold <= 0:
-        raise ValueError(f"z_threshold must be > 0, got {z_threshold}.")
-
-    if df.empty:
-        return []
-
+def _aggregate_timeseries_periods(
+    df: pd.DataFrame, date_col: str, value_col: str, normalized_freq: str
+) -> pd.DataFrame:
+    """Parse dates and aggregate `value_col` sums per period."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         parsed_dates = pd.to_datetime(df[date_col], errors="coerce")
@@ -347,7 +306,7 @@ def detect_timeseries_anomalies(
             raise ValueError(
                 f"Column '{date_col}' could not be parsed as valid dates/timestamps."
             )
-        return []
+        return pd.DataFrame(columns=["period", "actual_value", "record_count"])
 
     work = pd.DataFrame(
         {
@@ -355,33 +314,39 @@ def detect_timeseries_anomalies(
             "value": numeric_vals[valid_mask],
         }
     )
-    aggregated = (
+    return (
         work.groupby("period", as_index=False)
         .agg(actual_value=("value", "sum"), record_count=("value", "count"))
         .sort_values("period")
         .reset_index(drop=True)
     )
 
-    if len(aggregated) < 4:
-        return []
 
-    values = aggregated["actual_value"].astype(float)
+def _compute_baseline_and_spread(values: pd.Series) -> Optional[Tuple[float, float]]:
+    """Compute period mean/std with median/MAD fallback when std is zero."""
     mean_val = float(values.mean())
     std_val = float(values.std(ddof=0))
+    if std_val > 0 and not np.isnan(std_val):
+        return mean_val, std_val
 
-    # Fallback to median/MAD scale if standard deviation is zero or invalid
-    if std_val <= 0 or np.isnan(std_val):
-        median_val = float(values.median())
-        mad = float((values - median_val).abs().median())
-        scale = 1.4826 * mad
-        if scale <= 0 or np.isnan(scale):
-            return []
-        baseline = median_val
-        spread = scale
-    else:
-        baseline = mean_val
-        spread = std_val
+    median_val = float(values.median())
+    mad = float((values - median_val).abs().median())
+    scale = 1.4826 * mad
+    if scale <= 0 or np.isnan(scale):
+        return None
+    return median_val, scale
 
+
+def _score_timeseries_periods(
+    aggregated: pd.DataFrame,
+    baseline: float,
+    spread: float,
+    date_col: str,
+    value_col: str,
+    normalized_freq: str,
+    z_threshold: float,
+) -> List[TimeSeriesAnomaly]:
+    """Flag aggregated periods exceeding `z_threshold` and format explanations."""
     findings: List[TimeSeriesAnomaly] = []
     for _, row in aggregated.iterrows():
         actual = float(row["actual_value"])
@@ -419,6 +384,53 @@ def detect_timeseries_anomalies(
 
     findings.sort(key=lambda item: abs(item.z_score), reverse=True)
     return findings
+
+
+def detect_timeseries_anomalies(
+    df: pd.DataFrame,
+    date_col: str,
+    value_col: str,
+    freq: str = "M",
+    z_threshold: float = 2.0,
+) -> List[TimeSeriesAnomaly]:
+    """Aggregate a metric over time periods and flag sharp spikes or drops."""
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError("`df` must be a pandas DataFrame.")
+    if date_col not in df.columns:
+        raise ValueError(f"Date column '{date_col}' not found in DataFrame.")
+    if value_col not in df.columns:
+        raise ValueError(f"Value column '{value_col}' not found in DataFrame.")
+    if not is_numeric_metric_series(df[value_col]):
+        raise ValueError(f"Value column '{value_col}' must be numeric.")
+
+    normalized_freq = freq.strip().upper()
+    if normalized_freq not in SUPPORTED_FREQS:
+        raise ValueError(
+            f"Unsupported frequency '{freq}'. Supported frequencies: {sorted(SUPPORTED_FREQS)}."
+        )
+    if z_threshold <= 0:
+        raise ValueError(f"z_threshold must be > 0, got {z_threshold}.")
+    if df.empty:
+        return []
+
+    aggregated = _aggregate_timeseries_periods(df, date_col, value_col, normalized_freq)
+    if len(aggregated) < 4:
+        return []
+
+    stats = _compute_baseline_and_spread(aggregated["actual_value"].astype(float))
+    if stats is None:
+        return []
+
+    baseline, spread = stats
+    return _score_timeseries_periods(
+        aggregated=aggregated,
+        baseline=baseline,
+        spread=spread,
+        date_col=date_col,
+        value_col=value_col,
+        normalized_freq=normalized_freq,
+        z_threshold=z_threshold,
+    )
 
 
 def _pick_default_timeseries_value_col(
