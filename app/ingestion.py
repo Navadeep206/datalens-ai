@@ -420,3 +420,38 @@ def load_multiple_csvs(
         result.warnings.extend(meta.warnings)
 
     return result
+
+
+from app.catalog import (  # noqa: E402
+    ColumnQuality,
+    DataCatalog,
+    DataQualityReport,
+    DateRangeStats,
+    JoinCandidate,
+    NumericStats,
+    TableCatalogEntry,
+    build_data_catalog,
+    compute_data_quality,
+    format_catalog_for_llm,
+)
+
+__all__ = [
+    "BatchIngestionResult",
+    "ColumnQuality",
+    "DataCatalog",
+    "DataQualityReport",
+    "DatasetMeta",
+    "DateRangeStats",
+    "JoinCandidate",
+    "NumericStats",
+    "TableCatalogEntry",
+    "build_data_catalog",
+    "compute_data_quality",
+    "format_catalog_for_llm",
+    "ingest_csv",
+    "load_multiple_csvs",
+    "sanitize_columns",
+    "sanitize_identifier",
+    "sanitize_table_name",
+]
+
