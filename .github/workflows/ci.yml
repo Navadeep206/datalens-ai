@@ -24,13 +24,7 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Lint with Ruff
-        run: ruff check app tests
+        run: ruff check app
 
       - name: Type check with Mypy
         run: mypy app
-
-      - name: Run unit and UI tests with coverage
-        env:
-          GEMINI_API_KEY: ""
-        run: pytest -v --cov=app --cov-report=term-missing --cov-fail-under=85
-

@@ -64,20 +64,14 @@ datalens-ai/
 │   ├── charts.py           # Plotly visualization builders
 │   ├── llm_analyst.py      # Two-step grounded Gemini analyst + SQL self-correction
 │   ├── session_manager.py  # Session state, dataset lifecycle & follow-up history formatting
-│   └── main.py             # Streamlit UI & Markdown/CSV export
+│   ├── reporting.py        # Markdown report export & manual anomaly scan orchestration
+│   ├── ui_theme.py         # Custom Streamlit CSS styling
+│   ├── utils.py            # Shared scalar conversion, identifier quoting & CSV safety
+│   └── main.py             # Streamlit UI entrypoint
 ├── data/
 │   ├── generate_sample_data.py
 │   ├── sales_data.csv
 │   └── regional_targets.csv
-├── tests/
-│   ├── __init__.py
-│   ├── test_ingestion.py
-│   ├── test_catalog.py
-│   ├── test_query_engine.py
-│   ├── test_anomalies.py
-│   ├── test_llm_analyst.py
-│   ├── test_session_manager.py
-│   └── test_charts_and_ui.py
 ├── .env.example
 ├── .gitignore
 ├── .dockerignore
@@ -123,15 +117,7 @@ datalens-ai/
 
    The app will open at `http://localhost:8501`. You can upload your own CSVs or click **Load Sample Data** in the sidebar.
 
-### 2. Running Tests
-
-All unit and UI tests are self-contained (using `:memory:` DuckDB, temporary files/streams, and mocked LLM completions) and require **no external Gemini API key**:
-
-```bash
-pytest -v
-```
-
-### 3. Docker Setup
+### 2. Docker Setup
 
 1. Ensure `.env` exists in the project root (`cp .env.example .env` and set `GEMINI_API_KEY`).
 
