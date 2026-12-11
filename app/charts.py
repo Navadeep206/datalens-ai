@@ -66,7 +66,7 @@ def normalize_chart_spec(
     configured = {
         str(t).strip().lower() for t in (allowed_types or settings.allowed_chart_types)
     }
-    effective_allowed = SUPPORTED_PLOTLY_TYPES.intersection(configured)
+    effective_allowed = set(SUPPORTED_PLOTLY_TYPES.intersection(configured))
     if not effective_allowed:
         effective_allowed = set(SUPPORTED_PLOTLY_TYPES)
 

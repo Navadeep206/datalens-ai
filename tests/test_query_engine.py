@@ -241,6 +241,12 @@ def test_execute_pandas_query_supports_dataframe_series_dict_and_scalar() -> Non
         "result = ().__class__.__base__.__subclasses__()",
         "x = 1 + 1",  # Neither assigns `result` nor ends with expression
         "def broken(",  # Syntax error
+        "result = pd.read_csv('/etc/passwd')",
+        "result = dfs['t'].to_csv('/tmp/out.csv')",
+        "result = dfs['t'].eval('a + 1')",
+        "result = dfs['t'].query('a > 0')",
+        "result = np.loadtxt('/etc/passwd')",
+        "result = pd.io.common.stringify_path('/tmp')",
     ],
 )
 def test_execute_pandas_query_blocks_unsafe_or_invalid_code(unsafe_code: str) -> None:

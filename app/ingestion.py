@@ -14,7 +14,7 @@ import duckdb
 import pandas as pd
 
 from app.config import settings
-from app.utils import df_to_clean_records
+from app.utils import df_to_clean_records, quote_ident
 
 SUPPORTED_ENCODINGS: Tuple[str, ...] = ("utf-8-sig", "utf-8", "cp1252", "latin1")
 CANDIDATE_DELIMITERS = ",;\t|"
@@ -268,14 +268,17 @@ def _register_dataframe_in_duckdb(
     con: duckdb.DuckDBPyConnection, table_name: str, df: pd.DataFrame
 ) -> Dict[str, str]:
     """Register a DataFrame as a DuckDB table and return column name -> DuckDB type."""
+    quoted_table = quote_ident(table_name)
     temp_view = f"__tmp_ingest_{uuid.uuid4().hex}"
     con.register(temp_view, df)
     try:
-        con.execute(f'CREATE OR REPLACE TABLE "{table_name}" AS SELECT * FROM "{temp_view}"')
+        con.execute(
+            f"CREATE OR REPLACE TABLE {quoted_table} AS SELECT * FROM {quote_ident(temp_view)}"
+        )
     finally:
         con.unregister(temp_view)
 
-    schema_rows = con.execute(f'DESCRIBE "{table_name}"').fetchall()
+    schema_rows = con.execute(f"DESCRIBE {quoted_table}").fetchall()
     return {str(row[0]): str(row[1]) for row in schema_rows}
 
 

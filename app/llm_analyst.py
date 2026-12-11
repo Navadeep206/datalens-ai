@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -27,11 +28,25 @@ from app.query_engine import (
     execute_pandas_query,
     execute_sql,
 )
+from app.utils import quote_ident
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_LLM_CHART_TYPES = frozenset({"bar", "line", "pie", "scatter"})
 MAX_SQL_RETRIES = 2
 MAX_HISTORY_MESSAGES = 6
 MAX_PREVIEW_ROWS_FOR_LLM = 40
+GEMINI_TIMEOUT_MS = 45_000
+
+_PLAN_JSON_SCHEMA = (
+    "{\n"
+    '  "sql": string or null,\n'
+    '  "pandas_code": string or null,\n'
+    '  "chart": {"type": "bar|line|pie|scatter", "x": "col", "y": "col", "color": "optional_col or null", "title": "Chart Title"} or null,\n'
+    '  "needs_anomaly_scan": boolean,\n'
+    '  "initial_reasoning": string\n'
+    "}"
+)
 
 CompletionFn = Callable[[List[Dict[str, str]]], str]
 
@@ -199,13 +214,7 @@ def _build_plan_messages(
         "5. Choose a `chart` spec ONLY from types: 'bar', 'line', 'pie', 'scatter', referencing "
         "exact output column names from your SQL query (or null if a chart is unhelpful).\n"
         "6. Respond ONLY with a valid JSON object matching:\n"
-        "{\n"
-        '  "sql": string or null,\n'
-        '  "pandas_code": string or null,\n'
-        '  "chart": {"type": "bar|line|pie|scatter", "x": "col", "y": "col", "color": "optional_col or null", "title": "Chart Title"} or null,\n'
-        '  "needs_anomaly_scan": boolean,\n'
-        '  "initial_reasoning": string\n'
-        "}"
+        f"{_PLAN_JSON_SCHEMA}"
     )
 
     user_prompt = (
@@ -232,13 +241,7 @@ def _build_sql_retry_messages(
         "Fix the SQL using ONLY valid table and column names from the schema and read-only "
         "SELECT/WITH syntax.\n"
         "Respond ONLY with a valid JSON object:\n"
-        "{\n"
-        '  "sql": string,\n'
-        '  "pandas_code": string or null,\n'
-        '  "chart": {"type": "bar|line|pie|scatter", "x": "col", "y": "col", "color": "optional_col or null", "title": "Chart Title"} or null,\n'
-        '  "needs_anomaly_scan": boolean,\n'
-        '  "initial_reasoning": string\n'
-        "}"
+        f"{_PLAN_JSON_SCHEMA}"
     )
     user_prompt = (
         f"DATASET CATALOG:\n{catalog_context}\n\n"
@@ -335,7 +338,7 @@ def _pick_anomaly_target_from_catalog(
             date_col = pick_primary_date_column(chosen_entry)
             if dfs and table_name in dfs:
                 return dfs[table_name], date_col
-            return con.execute(f'SELECT * FROM "{table_name}"').df(), date_col
+            return con.execute(f"SELECT * FROM {quote_ident(table_name)}").df(), date_col
 
     if dfs:
         first_name = next(iter(dfs))
@@ -344,7 +347,7 @@ def _pick_anomaly_target_from_catalog(
     tables = [row[0] for row in con.execute("SHOW TABLES").fetchall()]
     if not tables:
         return None, None
-    return con.execute(f'SELECT * FROM "{tables[0]}"').df(), None
+    return con.execute(f"SELECT * FROM {quote_ident(tables[0])}").df(), None
 
 
 def _verify_pandas_code(
@@ -359,7 +362,8 @@ def _verify_pandas_code(
         else:
             _validate_pandas_ast(pandas_code)
         return pandas_code
-    except (ValueError, RuntimeError):
+    except (ValueError, RuntimeError) as exc:
+        logger.warning("Dropping invalid planned pandas_code: %s", exc)
         return None
 
 
@@ -412,7 +416,10 @@ class LLMAnalyst:
                 raise ValueError(
                     "GEMINI_API_KEY is not configured. Set it in `.env` or pass `api_key`."
                 )
-            client = genai.Client(api_key=self.api_key)
+            client = genai.Client(
+                api_key=self.api_key,
+                http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+            )
             self._client = client
 
         system_instruction, user_contents = _split_messages_for_gemini(messages)
@@ -427,7 +434,7 @@ class LLMAnalyst:
             config=config,
         )
         content = getattr(response, "text", None)
-        if not content:
+        if not isinstance(content, str) or not content:
             raise RuntimeError("Gemini returned an empty completion.")
         return content
 
@@ -464,6 +471,7 @@ class LLMAnalyst:
                 return current_plan, result, None
             except (ValueError, RuntimeError) as exc:
                 last_error = str(exc)
+                logger.warning("Planned SQL failed (attempt %d): %s", attempt + 1, last_error)
                 if attempt >= self.max_sql_retries:
                     break
                 retry_msgs = _build_sql_retry_messages(

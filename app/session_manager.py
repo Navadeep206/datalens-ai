@@ -16,8 +16,8 @@ from app.ingestion import (
     sanitize_identifier,
 )
 from app.llm_analyst import AnalystResponse, LLMAnalyst
-from app.query_engine import QueryResult, clear_query_cache, create_safe_connection
-from app.utils import df_to_clean_records
+from app.query_engine import QueryResult, create_safe_connection
+from app.utils import df_to_clean_records, quote_ident
 
 MAX_PREVIEW_ROWS = 5
 MAX_ANOMALY_RECORDS = 10
@@ -245,7 +245,7 @@ def _drop_all_duckdb_tables(con: duckdb.DuckDBPyConnection) -> None:
     tables = [row[0] for row in con.execute("SHOW TABLES").fetchall()]
     for table_name in tables:
         safe_name = sanitize_identifier(table_name, fallback="dataset", digit_prefix="tbl")
-        con.execute(f'DROP TABLE IF EXISTS "{safe_name}"')
+        con.execute(f"DROP TABLE IF EXISTS {quote_ident(safe_name)}")
 
 
 def _bump_dataset_version(state: MutableMapping[str, Any]) -> None:
@@ -268,7 +268,6 @@ def load_datasets_into_session(
         target["datasets"] = []
         target["dfs"] = {}
         target["catalog"] = build_data_catalog(con, [])
-        clear_query_cache()
 
     batch = load_multiple_csvs(con, files)
     if batch.datasets:
@@ -278,13 +277,12 @@ def load_datasets_into_session(
         for meta in batch.datasets:
             existing_by_table[meta.table_name] = meta
             target["dfs"][meta.table_name] = con.execute(
-                f'SELECT * FROM "{meta.table_name}"'
+                f"SELECT * FROM {quote_ident(meta.table_name)}"
             ).df()
 
         target["datasets"] = list(existing_by_table.values())
         target["catalog"] = build_data_catalog(con, target["datasets"])
         _bump_dataset_version(target)
-        clear_query_cache()
 
     return batch
 
@@ -293,7 +291,7 @@ def remove_dataset_from_session(
     table_name: str,
     state: Optional[MutableMapping[str, Any]] = None,
 ) -> bool:
-    """Remove a single dataset table from DuckDB and refresh catalog + cache."""
+    """Remove a single dataset table from DuckDB and refresh catalog."""
     target = ensure_session_state(state)
     con: duckdb.DuckDBPyConnection = target["con"]
 
@@ -303,12 +301,11 @@ def remove_dataset_from_session(
         return False
 
     safe_name = sanitize_identifier(table_name, fallback="dataset", digit_prefix="tbl")
-    con.execute(f'DROP TABLE IF EXISTS "{safe_name}"')
+    con.execute(f"DROP TABLE IF EXISTS {quote_ident(safe_name)}")
     target["dfs"].pop(table_name, None)
     target["datasets"] = remaining
     target["catalog"] = build_data_catalog(con, remaining)
     _bump_dataset_version(target)
-    clear_query_cache()
     return True
 
 
@@ -321,7 +318,6 @@ def clear_datasets(state: Optional[MutableMapping[str, Any]] = None) -> None:
     target["dfs"] = {}
     target["catalog"] = build_data_catalog(con, [])
     _bump_dataset_version(target)
-    clear_query_cache()
 
 
 def clear_chat(state: Optional[MutableMapping[str, Any]] = None) -> None:

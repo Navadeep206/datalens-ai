@@ -200,3 +200,22 @@ def test_conversational_flow_history_formatting_and_clear_chat() -> None:
     assert len(state["datasets"]) == 1
     assert "sales_data" in state["dfs"]
 
+
+def test_dataset_reload_in_one_session_preserves_other_session_cache() -> None:
+    state_a: Dict[str, Any] = {}
+    state_b: Dict[str, Any] = {}
+    load_datasets_into_session([PROJECT_ROOT / "data" / "sales_data.csv"], state=state_a)
+    load_datasets_into_session([PROJECT_ROOT / "data" / "sales_data.csv"], state=state_b)
+
+    res_b1 = execute_sql(state_b["con"], "SELECT COUNT(*) AS cnt FROM sales_data")
+    assert res_b1.cached is False
+
+    # Mutating state_a must not wipe state_b's connection-scoped SQL cache
+    load_datasets_into_session(
+        [(io.BytesIO(b"order_id,revenue\nORD-1,100\n"), "sales_data.csv")],
+        state=state_a,
+    )
+    res_b2 = execute_sql(state_b["con"], "SELECT COUNT(*) AS cnt FROM sales_data")
+    assert res_b2.cached is True
+    assert res_b2.dataframe.iloc[0]["cnt"] == 210
+

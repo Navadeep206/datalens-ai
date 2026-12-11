@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -29,7 +29,7 @@ CONTEXT_COLUMN_CANDIDATES: Tuple[str, ...] = (
 class NumericAnomaly:
     """Single row-level numeric outlier finding."""
 
-    row_index: int
+    row_index: Union[int, str]
     column: str
     value: float
     method: str
@@ -172,7 +172,7 @@ def _detect_column_iqr_outliers(
         )
         findings.append(
             NumericAnomaly(
-                row_index=int(idx) if isinstance(idx, (int, np.integer)) else 0,
+                row_index=int(idx) if isinstance(idx, (int, np.integer)) else str(idx),
                 column=col,
                 value=round(val, 4),
                 method="iqr",
@@ -226,7 +226,7 @@ def _detect_column_zscore_outliers(
         )
         findings.append(
             NumericAnomaly(
-                row_index=int(idx) if isinstance(idx, (int, np.integer)) else 0,
+                row_index=int(idx) if isinstance(idx, (int, np.integer)) else str(idx),
                 column=col,
                 value=round(val, 4),
                 method="zscore",
@@ -453,34 +453,34 @@ def _build_anomalies_dataframe(
     """Assemble numeric and time-series anomalies into a single display-ready DataFrame."""
     rows: List[Dict[str, Any]] = []
 
-    for item in numeric_findings:
+    for num_item in numeric_findings:
         row: Dict[str, Any] = {
             "anomaly_type": "numeric",
-            "target": item.column,
-            "record_or_period": f"row {item.row_index}",
-            "value": item.value,
-            "baseline_or_bounds": f"[{item.lower_bound:,.2f}, {item.upper_bound:,.2f}]",
-            "method": item.method,
-            "score": item.score,
-            "severity": item.severity,
-            "reason": item.reason,
+            "target": num_item.column,
+            "record_or_period": f"row {num_item.row_index}",
+            "value": num_item.value,
+            "baseline_or_bounds": f"[{num_item.lower_bound:,.2f}, {num_item.upper_bound:,.2f}]",
+            "method": num_item.method,
+            "score": num_item.score,
+            "severity": num_item.severity,
+            "reason": num_item.reason,
         }
-        for ctx_key, ctx_val in item.context.items():
+        for ctx_key, ctx_val in num_item.context.items():
             row[ctx_key] = ctx_val
         rows.append(row)
 
-    for item in ts_findings:
+    for ts_item in ts_findings:
         rows.append(
             {
                 "anomaly_type": "timeseries",
-                "target": item.value_col,
-                "record_or_period": item.period,
-                "value": item.actual_value,
-                "baseline_or_bounds": f"baseline {item.expected_baseline:,.2f} ({item.direction})",
-                "method": f"period_{item.freq.lower()}_zscore",
-                "score": round(abs(item.z_score), 4),
-                "severity": item.severity,
-                "reason": item.reason,
+                "target": ts_item.value_col,
+                "record_or_period": ts_item.period,
+                "value": ts_item.actual_value,
+                "baseline_or_bounds": f"baseline {ts_item.expected_baseline:,.2f} ({ts_item.direction})",
+                "method": f"period_{ts_item.freq.lower()}_zscore",
+                "score": round(abs(ts_item.z_score), 4),
+                "severity": ts_item.severity,
+                "reason": ts_item.reason,
             }
         )
 

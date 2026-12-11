@@ -7,18 +7,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List
 
-import duckdb
 import pandas as pd
 import pytest
 
 from app.ingestion import build_data_catalog, load_multiple_csvs
-from app.query_engine import create_safe_connection
 from app.llm_analyst import (
     AnalystResponse,
     LLMAnalyst,
     parse_json_response,
     validate_chart_spec,
 )
+from app.query_engine import create_safe_connection
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 

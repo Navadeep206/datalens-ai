@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import duckdb
 import pandas as pd
 
-from app.utils import df_to_clean_records
+from app.utils import df_to_clean_records, quote_ident
 
 NUMERIC_TYPE_PREFIXES: Tuple[str, ...] = (
     "TINYINT",
@@ -33,11 +33,7 @@ NUMERIC_TYPE_PREFIXES: Tuple[str, ...] = (
 DATE_TYPE_PREFIXES: Tuple[str, ...] = ("DATE", "TIMESTAMP")
 PURE_NUMBER_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 YEAR_MONTH_RE = re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])$")
-
-
-def _quote_ident(identifier: str) -> str:
-    """Safely double-quote a DuckDB table or column identifier."""
-    return '"' + str(identifier).replace('"', '""') + '"'
+_quote_ident = quote_ident
 
 
 @dataclass(frozen=True)
@@ -253,15 +249,15 @@ def _compute_date_range(
 ) -> Optional[DateRangeStats]:
     """Compute min/max date bounds for native temporal columns or parseable string dates."""
     if _is_temporal_dtype(dtype):
-        min_val, max_val = con.execute(
+        row = con.execute(
             f"SELECT MIN({_quote_ident(col_name)}), MAX({_quote_ident(col_name)}) "
             f"FROM {_quote_ident(table_name)}"
         ).fetchone()
-        if min_val is None or max_val is None:
+        if row is None or row[0] is None or row[1] is None:
             return None
         return DateRangeStats(
-            min=_format_timestamp_bound(pd.Timestamp(min_val)),
-            max=_format_timestamp_bound(pd.Timestamp(max_val)),
+            min=_format_timestamp_bound(pd.Timestamp(row[0])),
+            max=_format_timestamp_bound(pd.Timestamp(row[1])),
         )
 
     if "VARCHAR" in dtype.upper() or "TEXT" in dtype.upper():
@@ -275,16 +271,16 @@ def _compute_numeric_stats(
 ) -> Optional[NumericStats]:
     """Compute min, max, and mean for a numeric DuckDB column."""
     quoted_col = _quote_ident(col_name)
-    min_val, max_val, mean_val = con.execute(
+    row = con.execute(
         f"SELECT MIN({quoted_col})::DOUBLE, MAX({quoted_col})::DOUBLE, AVG({quoted_col})::DOUBLE "
         f"FROM {_quote_ident(table_name)}"
     ).fetchone()
-    if min_val is None or max_val is None or mean_val is None:
+    if row is None or row[0] is None or row[1] is None or row[2] is None:
         return None
     return NumericStats(
-        min=round(float(min_val), 4),
-        max=round(float(max_val), 4),
-        mean=round(float(mean_val), 4),
+        min=round(float(row[0]), 4),
+        max=round(float(row[1]), 4),
+        mean=round(float(row[2]), 4),
     )
 
 
@@ -302,23 +298,27 @@ def compute_data_quality(
     schema = _assert_table_exists(con, table_name)
     quoted_table = _quote_ident(table_name)
 
-    row_count = int(con.execute(f"SELECT COUNT(*) FROM {quoted_table}").fetchone()[0])
+    count_row = con.execute(f"SELECT COUNT(*) FROM {quoted_table}").fetchone()
+    row_count = int(count_row[0]) if count_row is not None else 0
     column_count = len(schema)
 
     if row_count == 0:
         duplicate_row_count = 0
     else:
-        distinct_row_count = int(
-            con.execute(f"SELECT COUNT(*) FROM (SELECT DISTINCT * FROM {quoted_table})").fetchone()[0]
-        )
+        distinct_row = con.execute(
+            f"SELECT COUNT(*) FROM (SELECT DISTINCT * FROM {quoted_table})"
+        ).fetchone()
+        distinct_row_count = int(distinct_row[0]) if distinct_row is not None else row_count
         duplicate_row_count = max(0, row_count - distinct_row_count)
 
     columns_quality: Dict[str, ColumnQuality] = {}
     for col_name, dtype in schema:
         quoted_col = _quote_ident(col_name)
-        non_null_count, distinct_count = con.execute(
+        col_stats = con.execute(
             f"SELECT COUNT({quoted_col}), COUNT(DISTINCT {quoted_col}) FROM {quoted_table}"
         ).fetchone()
+        non_null_count = int(col_stats[0]) if col_stats is not None else 0
+        distinct_count = int(col_stats[1]) if col_stats is not None else 0
         missing_count = max(0, row_count - int(non_null_count))
         missing_pct = round((missing_count / row_count) * 100.0, 2) if row_count > 0 else 0.0
 

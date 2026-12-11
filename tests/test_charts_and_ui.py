@@ -125,3 +125,34 @@ def test_streamlit_app_boots_loads_sample_data_and_runs_anomaly_scan() -> None:
     assert len(at.session_state["messages"]) == 2
     assert any("Anomaly Findings:" in md.value for md in at.markdown)
 
+    # Execute a read-only SQL query in SQL Workbench
+    sql_box = next(ta for ta in at.text_area if ta.key == "workbench_sql_input")
+    sql_box.set_value("SELECT region, COUNT(*) AS orders FROM sales_data GROUP BY region")
+    run_sql_btn = next(btn for btn in at.button if btn.key == "run_workbench_sql")
+    run_sql_btn.click().run()
+    assert not at.exception
+    assert at.session_state["_workbench_result"].row_count == 5
+
+    # Clear Chat resets messages while keeping loaded datasets
+    clear_chat_btn = next(btn for btn in at.sidebar.button if btn.label == "Clear Chat")
+    clear_chat_btn.click().run()
+    assert not at.exception
+    assert at.session_state["messages"] == []
+    assert len(at.session_state["datasets"]) == 2
+
+
+def test_load_settings_backfills_empty_env_and_configures_logging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.config import configure_logging, load_settings
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("GEMINI_API_KEY=test-from-dotenv\nLOG_LEVEL=DEBUG\n", encoding="utf-8")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+
+    loaded = load_settings(env_path=env_file)
+    assert loaded.gemini_api_key == "test-from-dotenv"
+    assert loaded.log_level == "WARNING"
+    configure_logging(loaded.log_level)
+

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_LLM_MODEL = "gemini-2.5-flash"
@@ -76,9 +77,29 @@ class Settings:
         return bool(self.gemini_api_key)
 
 
+def configure_logging(level: Optional[str] = None) -> None:
+    """Configure root application logging using the configured log level."""
+    resolved_name = (level or settings.log_level or DEFAULT_LOG_LEVEL).strip().upper()
+    numeric_level = getattr(logging, resolved_name, logging.INFO)
+    root_logger = logging.getLogger()
+    if not root_logger.handlers:
+        logging.basicConfig(
+            level=numeric_level,
+            format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        )
+    else:
+        root_logger.setLevel(numeric_level)
+
+
 def load_settings(env_path: Optional[Path] = None) -> Settings:
     """Load environment variables from `.env` (if present) and build Settings."""
-    load_dotenv(dotenv_path=env_path or (BASE_DIR / ".env"), override=False)
+    resolved_env = env_path or (BASE_DIR / ".env")
+    load_dotenv(dotenv_path=resolved_env, override=False)
+    if resolved_env.exists():
+        # Backfill keys that are missing or empty in os.environ so edits to `.env` take effect
+        for key, value in dotenv_values(resolved_env).items():
+            if value and not os.environ.get(key):
+                os.environ[key] = value
 
     raw_api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     gemini_api_key = raw_api_key.strip() if raw_api_key and raw_api_key.strip() else None

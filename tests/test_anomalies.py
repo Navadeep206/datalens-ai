@@ -150,3 +150,13 @@ def test_anomaly_validation_errors() -> None:
     bad_dates = pd.DataFrame({"dt": ["not-a-date", "also-bad"], "val": [10.0, 20.0]})
     with pytest.raises(ValueError, match="could not be parsed"):
         detect_timeseries_anomalies(bad_dates, date_col="dt", value_col="val")
+
+
+def test_detect_numeric_anomalies_preserves_string_index() -> None:
+    df = pd.DataFrame(
+        {"val": [10.0, 11.0, 9.5, 10.5, 10.0, 999.0]},
+        index=["row_a", "row_b", "row_c", "row_d", "row_e", "row_spike"],
+    )
+    findings = detect_numeric_anomalies(df, method="iqr")
+    assert len(findings) == 1
+    assert findings[0].row_index == "row_spike"

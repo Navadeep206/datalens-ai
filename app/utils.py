@@ -52,3 +52,8 @@ def is_numeric_metric_series(series: pd.Series) -> bool:
         pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
     )
 
+
+def quote_ident(identifier: str) -> str:
+    """Safely double-quote a DuckDB table or column identifier."""
+    return '"' + str(identifier).replace('"', '""') + '"'
+

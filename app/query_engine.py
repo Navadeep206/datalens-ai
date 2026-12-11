@@ -79,6 +79,64 @@ BLOCKED_PYTHON_NAMES = frozenset(
     }
 )
 
+BLOCKED_PYTHON_ATTRS = frozenset(
+    {
+        "read_csv",
+        "read_parquet",
+        "read_json",
+        "read_pickle",
+        "read_excel",
+        "read_sql",
+        "read_sql_query",
+        "read_sql_table",
+        "read_table",
+        "read_fwf",
+        "read_hdf",
+        "read_feather",
+        "read_orc",
+        "read_sas",
+        "read_spss",
+        "read_stata",
+        "read_xml",
+        "read_html",
+        "read_clipboard",
+        "read_gbq",
+        "to_csv",
+        "to_parquet",
+        "to_json",
+        "to_pickle",
+        "to_excel",
+        "to_sql",
+        "to_hdf",
+        "to_feather",
+        "to_orc",
+        "to_stata",
+        "to_xml",
+        "to_html",
+        "to_clipboard",
+        "to_latex",
+        "to_markdown",
+        "eval",
+        "query",
+        "pipe",
+        "fromfile",
+        "tofile",
+        "save",
+        "savez",
+        "savez_compressed",
+        "load",
+        "savetxt",
+        "loadtxt",
+        "genfromtxt",
+        "fromregex",
+        "memmap",
+        "io",
+        "util",
+        "ctypeslib",
+        "testing",
+    }
+)
+
 SAFE_BUILTINS: Dict[str, Any] = {
     "len": len,
     "sum": sum,
@@ -118,6 +176,17 @@ class QueryResult:
     cached: bool
     execution_ms: float
 
+    def copy_with_cached(self, cached: bool) -> "QueryResult":
+        """Return a copy of this result with an independent DataFrame and cache flag."""
+        return QueryResult(
+            dataframe=self.dataframe.copy(),
+            sql_used=self.sql_used,
+            row_count=self.row_count,
+            truncated=self.truncated,
+            cached=cached,
+            execution_ms=self.execution_ms,
+        )
+
 
 @dataclass(frozen=True)
 class PandasQueryResult:
@@ -132,6 +201,19 @@ class PandasQueryResult:
     cached: bool
     execution_ms: float
 
+    def copy_with_cached(self, cached: bool) -> "PandasQueryResult":
+        """Return a copy of this result with an independent DataFrame and cache flag."""
+        return PandasQueryResult(
+            dataframe=self.dataframe.copy(),
+            summary=dict(self.summary) if self.summary is not None else None,
+            result_type=self.result_type,
+            code_used=self.code_used,
+            row_count=self.row_count,
+            truncated=self.truncated,
+            cached=cached,
+            execution_ms=self.execution_ms,
+        )
+
 
 _CACHE_LOCK = threading.RLock()
 _SQL_CACHE: "OrderedDict[str, QueryResult]" = OrderedDict()
@@ -142,9 +224,14 @@ _CONNECTION_CACHE_IDS: "weakref.WeakKeyDictionary[duckdb.DuckDBPyConnection, str
 
 
 def create_safe_connection() -> duckdb.DuckDBPyConnection:
-    """Create an in-memory DuckDB connection with external file access disabled."""
+    """Create a bounded in-memory DuckDB connection with external file access disabled."""
     return duckdb.connect(
-        ":memory:", config={"enable_external_access": "false"}
+        ":memory:",
+        config={
+            "enable_external_access": "false",
+            "memory_limit": "512MB",
+            "threads": "2",
+        },
     )
 
 
@@ -375,14 +462,7 @@ def execute_sql(
             cached_result = _SQL_CACHE.get(cache_key)
             if cached_result is not None:
                 _SQL_CACHE.move_to_end(cache_key)
-                return QueryResult(
-                    dataframe=cached_result.dataframe.copy(),
-                    sql_used=cached_result.sql_used,
-                    row_count=cached_result.row_count,
-                    truncated=cached_result.truncated,
-                    cached=True,
-                    execution_ms=cached_result.execution_ms,
-                )
+                return cached_result.copy_with_cached(True)
 
     wrapped_sql = f"SELECT * FROM ({cleaned_sql}) AS _datalens_query LIMIT {effective_max_rows + 1}"
     start_time = time.perf_counter()
@@ -411,14 +491,7 @@ def execute_sql(
     if use_cache:
         _cache_put(_SQL_CACHE, cache_key, result)
 
-    return QueryResult(
-        dataframe=result.dataframe.copy(),
-        sql_used=result.sql_used,
-        row_count=result.row_count,
-        truncated=result.truncated,
-        cached=False,
-        execution_ms=result.execution_ms,
-    )
+    return result.copy_with_cached(False)
 
 
 def _validate_pandas_ast(code: str) -> ast.Module:
@@ -439,10 +512,15 @@ def _validate_pandas_ast(code: str) -> ast.Module:
             raise ValueError("Import statements are not allowed in Pandas queries.")
         if isinstance(node, ast.Name) and node.id in BLOCKED_PYTHON_NAMES:
             raise ValueError(f"Access to '{node.id}' is not allowed in Pandas queries.")
-        if isinstance(node, ast.Attribute) and node.attr.startswith("_"):
-            raise ValueError(
-                f"Access to private/dunder attribute '{node.attr}' is not allowed."
-            )
+        if isinstance(node, ast.Attribute):
+            if node.attr.startswith("_"):
+                raise ValueError(
+                    f"Access to private/dunder attribute '{node.attr}' is not allowed."
+                )
+            if node.attr in BLOCKED_PYTHON_ATTRS:
+                raise ValueError(
+                    f"Access to '{node.attr}' is not allowed in Pandas queries."
+                )
 
     return tree
 
@@ -573,16 +651,7 @@ def execute_pandas_query(
             cached_res = _PANDAS_CACHE.get(cache_key)
             if cached_res is not None:
                 _PANDAS_CACHE.move_to_end(cache_key)
-                return PandasQueryResult(
-                    dataframe=cached_res.dataframe.copy(),
-                    summary=dict(cached_res.summary) if cached_res.summary is not None else None,
-                    result_type=cached_res.result_type,
-                    code_used=cached_res.code_used,
-                    row_count=cached_res.row_count,
-                    truncated=cached_res.truncated,
-                    cached=True,
-                    execution_ms=cached_res.execution_ms,
-                )
+                return cached_res.copy_with_cached(True)
 
     start_time = time.perf_counter()
     raw_result = _run_restricted_pandas_ast(tree, dfs)
@@ -603,13 +672,4 @@ def execute_pandas_query(
     if use_cache:
         _cache_put(_PANDAS_CACHE, cache_key, res)
 
-    return PandasQueryResult(
-        dataframe=res.dataframe.copy(),
-        summary=dict(res.summary) if res.summary is not None else None,
-        result_type=res.result_type,
-        code_used=res.code_used,
-        row_count=res.row_count,
-        truncated=res.truncated,
-        cached=False,
-        execution_ms=res.execution_ms,
-    )
+    return res.copy_with_cached(False)
