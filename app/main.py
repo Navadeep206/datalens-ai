@@ -225,15 +225,15 @@ def _render_sidebar(state: MutableMapping[str, Any]) -> Optional[str]:
         st.caption(f"Model: `{settings.llm_model}` · Max upload: {settings.max_upload_mb} MB")
 
         api_key_override = st.text_input(
-            "OpenAI API Key (optional)",
+            "Gemini API Key (optional)",
             type="password",
-            placeholder="Uses OPENAI_API_KEY from .env if blank",
-            help="Leave blank to use OPENAI_API_KEY configured in your .env file.",
+            placeholder="Uses GEMINI_API_KEY from .env if blank",
+            help="Leave blank to use GEMINI_API_KEY configured in your .env file.",
         ).strip()
 
-        if not settings.has_openai_api_key and not api_key_override:
+        if not settings.has_gemini_api_key and not api_key_override:
             st.warning(
-                "`OPENAI_API_KEY` is not set. Add it in `.env` or paste a key above to ask AI questions. "
+                "`GEMINI_API_KEY` is not set. Add it in `.env` or paste a key above to ask AI questions. "
                 "Data preview and anomaly scans still work."
             )
 

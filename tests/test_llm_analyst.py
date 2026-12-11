@@ -196,7 +196,7 @@ def test_sql_self_correction_retry_and_exhaustion() -> None:
     assert "could not execute a valid SQL query" in fail_resp.answer
 
 
-def test_anomaly_scan_integration_and_openai_client_path() -> None:
+def test_anomaly_scan_integration_and_gemini_client_path() -> None:
     con, catalog = _setup_sample_context()
     responses = [
         json.dumps(
@@ -220,28 +220,32 @@ def test_anomaly_scan_integration_and_openai_client_path() -> None:
         ),
     ]
 
-    class FakeCompletions:
+    class FakeModels:
         def __init__(self) -> None:
             self.idx = 0
+            self.calls: List[Dict[str, object]] = []
 
-        def create(self, **kwargs):
+        def generate_content(self, **kwargs):
+            self.calls.append(kwargs)
             content = responses[self.idx]
             self.idx += 1
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
-            )
+            return SimpleNamespace(text=content)
 
-    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
-    analyst = LLMAnalyst(api_key="test-key", model="gpt-4o-mini", client=fake_client)
+    fake_models = FakeModels()
+    fake_client = SimpleNamespace(models=fake_models)
+    analyst = LLMAnalyst(api_key="test-key", model="gemini-2.5-flash", client=fake_client)
 
     resp = analyst.analyze("Are there any anomalies or unusual spikes?", con=con, catalog=catalog)
     assert resp.needs_anomaly_scan is True
     assert resp.anomaly_report is not None
     assert resp.anomaly_report.summary["total_anomalies"] > 0
     assert "ORD-1156" in resp.answer
+    assert fake_models.calls[0]["model"] == "gemini-2.5-flash"
+    assert fake_models.calls[0]["config"].response_mime_type == "application/json"
+    assert fake_models.calls[0]["config"].system_instruction
 
     # Missing API key raises clear ValueError when no client/completion_fn is injected
     unconfigured = LLMAnalyst(api_key="")
-    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
         unconfigured.analyze("Total revenue?", con=con, catalog=catalog)
 

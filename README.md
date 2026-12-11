@@ -1,6 +1,6 @@
 # 📊 DataLens AI (`datalens-ai`)
 
-**An AI-powered Data Analyst web application built with Python, DuckDB, Pandas, Plotly, OpenAI, and Streamlit.**
+**An AI-powered Data Analyst web application built with Python, DuckDB, Pandas, Plotly, Google Gemini, and Streamlit.**
 
 DataLens AI enables business users and analysts to upload one or more CSV datasets, inspect data quality automatically, ask natural-language questions with multi-turn context, execute verified read-only SQL and Pandas analytics, detect statistical & time-series anomalies with plain-English explanations, visualize trends interactively, and export results and session reports.
 
@@ -62,7 +62,7 @@ datalens-ai/
 │   ├── query_engine.py     # Safe read-only DuckDB SQL, restricted Pandas exec & LRU cache
 │   ├── anomalies.py        # IQR / z-score numeric & time-series anomaly detection
 │   ├── charts.py           # Plotly visualization builders
-│   ├── llm_analyst.py      # Two-step grounded OpenAI analyst + SQL self-correction
+│   ├── llm_analyst.py      # Two-step grounded Gemini analyst + SQL self-correction
 │   ├── session_manager.py  # Session state, dataset lifecycle & follow-up history formatting
 │   └── main.py             # Streamlit UI & Markdown/CSV export
 ├── data/
@@ -112,7 +112,7 @@ datalens-ai/
    cp .env.example .env
    ```
 
-   Open `.env` and add your `OPENAI_API_KEY` (optional: customize `LLM_MODEL`, `MAX_UPLOAD_MB`, or `DEFAULT_QUERY_ROW_LIMIT`).
+   Open `.env` and add your `GEMINI_API_KEY` (optional: customize `LLM_MODEL`, `MAX_UPLOAD_MB`, or `DEFAULT_QUERY_ROW_LIMIT`).
 
 4. **Launch the Streamlit app:**
 
@@ -124,7 +124,7 @@ datalens-ai/
 
 ### 2. Running Tests
 
-All unit and UI tests are self-contained (using `:memory:` DuckDB, temporary files/streams, and mocked LLM completions) and require **no external OpenAI API key**:
+All unit and UI tests are self-contained (using `:memory:` DuckDB, temporary files/streams, and mocked LLM completions) and require **no external Gemini API key**:
 
 ```bash
 pytest -v
@@ -132,7 +132,7 @@ pytest -v
 
 ### 3. Docker Setup
 
-1. Ensure `.env` exists in the project root (`cp .env.example .env` and set `OPENAI_API_KEY`).
+1. Ensure `.env` exists in the project root (`cp .env.example .env` and set `GEMINI_API_KEY`).
 
 2. **Using Docker Compose (recommended):**
 

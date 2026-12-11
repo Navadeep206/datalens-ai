@@ -10,7 +10,7 @@ from typing import Optional, Tuple
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_LLM_MODEL = "gpt-4o-mini"
+DEFAULT_LLM_MODEL = "gemini-2.5-flash"
 DEFAULT_MAX_UPLOAD_MB = 50
 DEFAULT_QUERY_ROW_LIMIT = 1000
 DEFAULT_LOG_LEVEL = "INFO"
@@ -57,7 +57,7 @@ class Settings:
     """Immutable runtime settings for DataLens AI."""
 
     app_name: str
-    openai_api_key: Optional[str]
+    gemini_api_key: Optional[str]
     llm_model: str
     max_upload_mb: int
     allowed_chart_types: Tuple[str, ...]
@@ -71,17 +71,17 @@ class Settings:
         return self.max_upload_mb * 1024 * 1024
 
     @property
-    def has_openai_api_key(self) -> bool:
-        """Return True when a non-empty OpenAI API key is configured."""
-        return bool(self.openai_api_key)
+    def has_gemini_api_key(self) -> bool:
+        """Return True when a non-empty Gemini API key is configured."""
+        return bool(self.gemini_api_key)
 
 
 def load_settings(env_path: Optional[Path] = None) -> Settings:
     """Load environment variables from `.env` (if present) and build Settings."""
     load_dotenv(dotenv_path=env_path or (BASE_DIR / ".env"), override=False)
 
-    raw_api_key = os.getenv("OPENAI_API_KEY")
-    openai_api_key = raw_api_key.strip() if raw_api_key and raw_api_key.strip() else None
+    raw_api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    gemini_api_key = raw_api_key.strip() if raw_api_key and raw_api_key.strip() else None
 
     raw_model = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL).strip()
     llm_model = raw_model or DEFAULT_LLM_MODEL
@@ -97,7 +97,7 @@ def load_settings(env_path: Optional[Path] = None) -> Settings:
 
     return Settings(
         app_name=app_name,
-        openai_api_key=openai_api_key,
+        gemini_api_key=gemini_api_key,
         llm_model=llm_model,
         max_upload_mb=_get_int_env("MAX_UPLOAD_MB", DEFAULT_MAX_UPLOAD_MB, minimum=1),
         allowed_chart_types=_get_csv_tuple_env("ALLOWED_CHART_TYPES", DEFAULT_ALLOWED_CHART_TYPES),

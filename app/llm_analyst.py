@@ -9,7 +9,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import duckdb
 import pandas as pd
-from openai import OpenAI
+from google import genai
+from google.genai import types
 
 from app.anomalies import AnomalyReport, run_anomaly_scan
 from app.catalog import DataCatalog, YEAR_MONTH_RE, build_data_catalog
@@ -370,25 +371,46 @@ def _pick_anomaly_target_from_catalog(
     return con.execute(f'SELECT * FROM "{tables[0]}"').df(), None
 
 
+def _split_messages_for_gemini(messages: Sequence[Dict[str, str]]) -> Tuple[Optional[str], str]:
+    """Extract system instruction and formatted user content for Gemini generate_content."""
+    system_parts: List[str] = []
+    content_parts: List[str] = []
+    for msg in messages:
+        role = str(msg.get("role", "user")).strip().lower()
+        content = str(msg.get("content", "")).strip()
+        if not content:
+            continue
+        if role == "system":
+            system_parts.append(content)
+        elif role == "assistant":
+            content_parts.append(f"Assistant:\n{content}")
+        else:
+            content_parts.append(content)
+
+    system_instruction = "\n\n".join(system_parts) if system_parts else None
+    user_contents = "\n\n".join(content_parts)
+    return system_instruction, user_contents
+
+
 class LLMAnalyst:
-    """Two-step grounded AI data analyst backed by OpenAI, DuckDB, and anomaly detection."""
+    """Two-step grounded AI data analyst backed by Google Gemini, DuckDB, and anomaly detection."""
 
     def __init__(
         self,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
-        client: Optional[OpenAI] = None,
+        client: Optional[genai.Client] = None,
         completion_fn: Optional[CompletionFn] = None,
         max_sql_retries: int = MAX_SQL_RETRIES,
     ) -> None:
-        self.api_key = api_key if api_key is not None else settings.openai_api_key
+        self.api_key = api_key if api_key is not None else settings.gemini_api_key
         self.model = model or settings.llm_model
         self._client = client
         self._completion_fn = completion_fn
         self.max_sql_retries = max(0, max_sql_retries)
 
     def _call_llm(self, messages: List[Dict[str, str]]) -> str:
-        """Invoke the configured completion function or OpenAI Chat Completions API."""
+        """Invoke the configured completion function or Google Gemini generate_content API."""
         if self._completion_fn is not None:
             return self._completion_fn(messages)
 
@@ -396,20 +418,25 @@ class LLMAnalyst:
         if client is None:
             if not self.api_key:
                 raise ValueError(
-                    "OPENAI_API_KEY is not configured. Set it in `.env` or pass `api_key`."
+                    "GEMINI_API_KEY is not configured. Set it in `.env` or pass `api_key`."
                 )
-            client = OpenAI(api_key=self.api_key)
+            client = genai.Client(api_key=self.api_key)
             self._client = client
 
-        response = client.chat.completions.create(
-            model=self.model,
-            messages=messages,
+        system_instruction, user_contents = _split_messages_for_gemini(messages)
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction,
             temperature=0.1,
-            response_format={"type": "json_object"},
+            response_mime_type="application/json",
         )
-        content = response.choices[0].message.content
+        response = client.models.generate_content(
+            model=self.model,
+            contents=user_contents,
+            config=config,
+        )
+        content = getattr(response, "text", None)
         if not content:
-            raise RuntimeError("OpenAI returned an empty completion.")
+            raise RuntimeError("Gemini returned an empty completion.")
         return content
 
     def _parse_plan(self, raw_json: Dict[str, Any]) -> AnalystPlan:
