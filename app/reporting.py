@@ -17,6 +17,7 @@ from app.catalog import (
 from app.config import settings
 from app.llm_analyst import AnalystResponse
 from app.session_manager import append_assistant_turn, append_user_turn
+from app.utils import format_sql_for_display
 
 
 def build_session_markdown_report(
@@ -74,7 +75,9 @@ def build_session_markdown_report(
             lines.append("")
 
         if turn.get("sql"):
-            lines.extend(["**SQL Query:**", "```sql", str(turn["sql"]), "```", ""])
+            lines.extend(
+                ["**SQL Query:**", "```sql", format_sql_for_display(str(turn["sql"])), "```", ""]
+            )
 
         if turn.get("pandas_code"):
             lines.extend(["**Pandas Snippet:**", "```python", str(turn["pandas_code"]), "```", ""])

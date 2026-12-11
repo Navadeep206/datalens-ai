@@ -30,12 +30,14 @@ from app.session_manager import (  # noqa: E402
     clear_datasets,
     ensure_session_state,
     load_datasets_into_session,
+    remove_dataset_from_session,
     run_conversational_turn,
 )
 from app.ui_theme import inject_custom_css  # noqa: E402
-from app.utils import dataframe_to_safe_csv_bytes  # noqa: E402
+from app.utils import dataframe_to_safe_csv_bytes, format_sql_for_display  # noqa: E402
 
 logger = logging.getLogger(__name__)
+ALL_TABLES_OPTION = "All Tables (Multi-File)"
 
 EXAMPLE_PROMPTS: Sequence[Tuple[str, str]] = (
     ("Revenue Leader", "Which region generated the highest revenue?"),
@@ -191,17 +193,58 @@ def _render_dataset_controls(
             unsafe_allow_html=True,
         )
 
+    table_names = [entry.table_name for entry in catalog.tables]
+    if len(table_names) > 1:
+        options = [ALL_TABLES_OPTION] + table_names
+        current = state.get("_selected_table")
+        default_idx = options.index(current) if current in options else 0
+        choice = st.selectbox(
+            "Target Table (AI & Anomaly Scope)",
+            options=options,
+            index=default_idx,
+            key="sidebar_target_table_select",
+            help="Choose a specific table to focus Q&A and anomaly scans, or analyze all loaded tables together.",
+        )
+        selected_table: Optional[str] = None if choice == ALL_TABLES_OPTION else str(choice)
+        state["_selected_table"] = choice
+    else:
+        selected_table = table_names[0]
+        state["_selected_table"] = selected_table
+
+    if selected_table is not None:
+        if st.button(f"Remove `{selected_table}`", width="stretch", key="remove_selected_table_btn"):
+            remove_dataset_from_session(selected_table, state=state)
+            state.pop("_selected_table", None)
+            st.rerun()
+
+
+def _get_selected_table(state: MutableMapping[str, Any]) -> Optional[str]:
+    """Return the explicitly selected table name, or None for multi-table scope."""
+    catalog: DataCatalog = state["catalog"]
+    table_names = [entry.table_name for entry in catalog.tables]
+    selected = state.get("_selected_table")
+    if isinstance(selected, str) and selected in table_names:
+        return selected
+    return table_names[0] if len(table_names) == 1 else None
+
 
 def _render_sidebar_actions(
     state: MutableMapping[str, Any], active_settings: Settings
 ) -> None:
     """Render anomaly scan, reset, and Markdown report export controls."""
     catalog: DataCatalog = state["catalog"]
+    selected_table = _get_selected_table(state)
     if catalog.tables:
         st.markdown("---")
-        if st.button("Run Anomaly Scan", width="stretch"):
-            run_manual_anomaly_scan_turn(state=state)
+        scan_target = selected_table or max(catalog.tables, key=lambda t: t.row_count).table_name
+        if st.button(
+            "Run Anomaly Scan",
+            width="stretch",
+            help=f"Run IQR & time-series anomaly scan on `{scan_target}`.",
+        ):
+            run_manual_anomaly_scan_turn(state=state, table_name=selected_table)
             st.rerun()
+        st.caption(f"Scan target: `{scan_target}`")
 
     col1, col2 = st.columns(2)
     with col1:
@@ -278,6 +321,44 @@ def _render_example_prompt_grid(state: MutableMapping[str, Any]) -> None:
                 state["_pending_prompt"] = prompt_text
 
 
+def _render_anomaly_section(anomalies: Dict[str, Any], turn_idx: int) -> None:
+    """Render anomaly metrics, chart, records table, and plain-English reasons inline."""
+    summary = anomalies.get("summary") or {}
+    st.markdown(
+        f"**Anomaly Findings:** {summary.get('total_anomalies', 0)} total "
+        f"(high severity: {summary.get('high_severity_count', 0)})"
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Total Findings", summary.get("total_anomalies", 0))
+    c2.metric("Numeric Outliers", summary.get("numeric_anomalies", 0))
+    c3.metric("Time-Series", summary.get("timeseries_anomalies", 0))
+    c4.metric("High Severity", summary.get("high_severity_count", 0))
+
+    records = anomalies.get("records") or []
+    if records:
+        anom_df = pd.DataFrame(records)
+        anom_fig = build_chart_safe(
+            anom_df,
+            {
+                "type": "bar",
+                "x": "record_or_period",
+                "y": "score",
+                "color": "target",
+                "title": "Flagged Anomalies by Deviation Score",
+            },
+        )
+        if anom_fig is not None:
+            st.plotly_chart(anom_fig, use_container_width=True, key=f"anom_chart_{turn_idx}")
+        st.dataframe(anom_df, width="stretch", hide_index=True)
+
+    explanations = anomalies.get("explanations") or []
+    if explanations:
+        with st.expander(f"Why these were flagged ({len(explanations)})", expanded=True):
+            for reason in explanations:
+                st.markdown(f"- {reason}")
+
+
 def _render_assistant_turn(
     turn: Dict[str, Any],
     turn_idx: int,
@@ -306,24 +387,15 @@ def _render_assistant_turn(
 
     anomalies = turn.get("anomalies")
     if isinstance(anomalies, dict):
-        summary = anomalies.get("summary") or {}
-        st.markdown(
-            f"**Anomaly Findings:** {summary.get('total_anomalies', 0)} total "
-            f"(high severity: {summary.get('high_severity_count', 0)})"
-        )
-        for reason in anomalies.get("explanations") or []:
-            st.markdown(f"- {reason}")
+        _render_anomaly_section(anomalies, turn_idx)
 
     has_sql = bool(turn.get("sql"))
     has_pandas = bool(turn.get("pandas_code"))
     has_reasoning = bool(turn.get("reasoning"))
-    has_anom_records = isinstance(anomalies, dict) and bool(anomalies.get("records"))
 
     tab_specs: List[Tuple[str, str]] = []
     if result_df is not None and not result_df.empty:
         tab_specs.append(("table", f"Data ({len(result_df):,} rows)"))
-    if has_anom_records:
-        tab_specs.append(("anomalies", "Anomaly Records"))
     if has_sql:
         tab_specs.append(("sql", "SQL"))
     if has_pandas:
@@ -346,20 +418,10 @@ def _render_assistant_turn(
                     mime="text/csv",
                     key=f"download_csv_{turn_idx}",
                 )
-            elif kind == "anomalies" and isinstance(anomalies, dict):
-                anom_df = pd.DataFrame(anomalies["records"])
-                st.dataframe(anom_df, width="stretch", hide_index=True)
-                st.download_button(
-                    "Download Anomalies CSV",
-                    data=dataframe_to_safe_csv_bytes(anom_df),
-                    file_name=f"datalens_anomalies_{turn_idx}.csv",
-                    mime="text/csv",
-                    key=f"download_anom_{turn_idx}",
-                )
             elif kind == "sql":
-                st.code(str(turn["sql"]), language="sql")
+                st.code(format_sql_for_display(str(turn["sql"])), language="sql", wrap_lines=True)
             elif kind == "pandas":
-                st.code(str(turn["pandas_code"]), language="python")
+                st.code(str(turn["pandas_code"]), language="python", wrap_lines=True)
             elif kind == "reasoning":
                 st.markdown(str(turn["reasoning"]))
 
@@ -389,7 +451,8 @@ def _render_data_explorer_tab(state: MutableMapping[str, Any]) -> None:
 def _render_sql_workbench_tab(state: MutableMapping[str, Any]) -> None:
     """Render an interactive read-only DuckDB SQL scratchpad (no API key required)."""
     catalog: DataCatalog = state["catalog"]
-    first_table = catalog.tables[0].table_name
+    selected_table = _get_selected_table(state)
+    first_table = selected_table or catalog.tables[0].table_name
     default_sql = f"SELECT *\nFROM {first_table}\nLIMIT 25"
 
     sql_input = st.text_area(
@@ -477,6 +540,14 @@ def main() -> None:
         return
 
     _render_kpi_strip(catalog)
+    selected_table = _get_selected_table(state)
+    if len(catalog.tables) > 1:
+        scope_label = (
+            f"Focused on table `{selected_table}`"
+            if selected_table
+            else f"Multi-table mode ({catalog.table_count} tables active)"
+        )
+        st.caption(f"Active scope: {scope_label} — change in sidebar under **Target Table**.")
 
     analyst_tab, explorer_tab, sql_tab = st.tabs(
         ["💬 AI Analyst", "🗂 Data Explorer", "⚡ SQL Workbench"]
@@ -518,7 +589,12 @@ def main() -> None:
                             api_key=api_key_override or active_settings.gemini_api_key,
                             model=active_settings.llm_model,
                         )
-                        run_conversational_turn(active_prompt, analyst=analyst, state=state)
+                        run_conversational_turn(
+                            active_prompt,
+                            analyst=analyst,
+                            state=state,
+                            target_table=selected_table,
+                        )
                         status.update(label="Analysis complete", state="complete", expanded=False)
                     except ValueError as exc:
                         status.update(label="Configuration required", state="error", expanded=False)

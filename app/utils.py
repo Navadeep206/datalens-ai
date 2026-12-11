@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
+
+_SQL_CLAUSE_PATTERN = re.compile(
+    r"\s+\b("
+    r"FROM|WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|OFFSET|"
+    r"LEFT\s+(?:OUTER\s+)?JOIN|RIGHT\s+(?:OUTER\s+)?JOIN|"
+    r"FULL\s+(?:OUTER\s+)?JOIN|INNER\s+JOIN|CROSS\s+JOIN|JOIN|"
+    r"UNION\s+ALL|UNION|INTERSECT|EXCEPT"
+    r")\b",
+    flags=re.IGNORECASE,
+)
 
 
 def to_native_scalar(value: Any) -> Any:
@@ -56,4 +67,59 @@ def is_numeric_metric_series(series: pd.Series) -> bool:
 def quote_ident(identifier: str) -> str:
     """Safely double-quote a DuckDB table or column identifier."""
     return '"' + str(identifier).replace('"', '""') + '"'
+
+
+def format_sql_for_display(sql: str) -> str:
+    """Format single-line SQL queries onto readable clause lines without altering literals."""
+    cleaned = sql.strip()
+    if not cleaned or "\n" in cleaned:
+        return cleaned
+
+    out: List[str] = []
+    idx = 0
+    length = len(cleaned)
+    paren_depth = 0
+    chunk_start = 0
+
+    def _flush_plain(end_idx: int) -> None:
+        segment = cleaned[chunk_start:end_idx]
+        if paren_depth == 0:
+            segment = _SQL_CLAUSE_PATTERN.sub(lambda m: f"\n{m.group(1).upper()}", segment)
+        out.append(segment)
+
+    while idx < length:
+        ch = cleaned[idx]
+        if ch in ("'", '"'):
+            _flush_plain(idx)
+            quote = ch
+            lit_start = idx
+            idx += 1
+            while idx < length:
+                if cleaned[idx] == quote and idx + 1 < length and cleaned[idx + 1] == quote:
+                    idx += 2
+                    continue
+                if cleaned[idx] == quote:
+                    idx += 1
+                    break
+                idx += 1
+            out.append(cleaned[lit_start:idx])
+            chunk_start = idx
+            continue
+        if ch == "(":
+            _flush_plain(idx + 1)
+            paren_depth += 1
+            idx += 1
+            chunk_start = idx
+            continue
+        if ch == ")":
+            _flush_plain(idx)
+            paren_depth = max(0, paren_depth - 1)
+            out.append(")")
+            idx += 1
+            chunk_start = idx
+            continue
+        idx += 1
+
+    _flush_plain(length)
+    return "".join(out).strip()
 

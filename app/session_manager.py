@@ -20,7 +20,7 @@ from app.query_engine import QueryResult, create_safe_connection
 from app.utils import df_to_clean_records, quote_ident
 
 MAX_PREVIEW_ROWS = 5
-MAX_ANOMALY_RECORDS = 10
+MAX_ANOMALY_RECORDS = 100
 DEFAULT_MAX_HISTORY_TURNS = 6
 
 
@@ -332,11 +332,26 @@ def run_conversational_turn(
     state: Optional[MutableMapping[str, Any]] = None,
     max_rows: Optional[int] = None,
     max_history_turns: int = DEFAULT_MAX_HISTORY_TURNS,
+    target_table: Optional[str] = None,
 ) -> AnalystResponse:
     """Execute one full conversational turn using session datasets and history."""
     target = ensure_session_state(state)
     if not target["datasets"]:
         raise ValueError("No datasets are loaded. Please upload at least one CSV file first.")
+
+    active_catalog = target["catalog"]
+    active_dfs = target["dfs"]
+    if target_table:
+        selected_meta = next(
+            (meta for meta in target["datasets"] if meta.table_name == target_table),
+            None,
+        )
+        if selected_meta is None:
+            raise ValueError(f"Selected table '{target_table}' is not loaded.")
+        active_catalog = build_data_catalog(target["con"], [selected_meta])
+        active_dfs = {
+            target_table: target["dfs"][target_table]
+        } if target_table in target["dfs"] else {}
 
     prior_history = format_history_for_llm(
         target["messages"], max_turns=max_history_turns
@@ -347,9 +362,9 @@ def run_conversational_turn(
     response = active_analyst.analyze(
         question=question,
         con=target["con"],
-        catalog=target["catalog"],
+        catalog=active_catalog,
         chat_history=prior_history,
-        dfs=target["dfs"],
+        dfs=active_dfs,
         max_rows=max_rows,
     )
     append_assistant_turn(response, state=target)
