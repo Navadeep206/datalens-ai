@@ -1,0 +1,211 @@
+order_id,order_date,region,category,product,customer_id,units_sold,unit_price,discount_pct,revenue
+ORD-1001,2025-12-02,East,Software,DataGuard Security,CUST-133,5,874.92,0.15,3718.41
+ORD-1002,2025-12-03,East,Analytics,PulseBI Suite,CUST-105,16,1411.43,0.25,16937.16
+ORD-1003,2025-12-04,North,Analytics,PulseBI Suite,CUST-124,8,1434.4,0.2,9180.16
+ORD-1004,2025-12-07,East,Software,DataGuard Security,CUST-119,11,834.92,0.0,9184.12
+ORD-1005,2025-12-08,East,Hardware,SmartSensor Hub,CUST-110,4,430.25,0.15,1462.85
+ORD-1006,2025-12-09,West,Hardware,SmartSensor Hub,CUST-112,17,425.72,0.0,7237.24
+ORD-1007,2025-12-09,North,Software,LegacyConnector Basic,CUST-128,4,175.86,0.2,562.75
+ORD-1008,2025-12-09,Central,Hardware,EdgeGateway Pro,CUST-115,4,1559.68,0.05,5926.78
+ORD-1009,2025-12-10,West,Services,Enterprise Onboarding,CUST-134,6,2283.05,0.05,13013.39
+ORD-1010,2025-12-13,Central,Services,Managed Support Plan,CUST-105,7,968.62,0.25,5085.26
+ORD-1011,2025-12-17,West,Software,DataGuard Security,CUST-107,14,826.88,0.15,9839.87
+ORD-1012,2025-12-18,North,Software,LegacyConnector Basic,CUST-112,6,181.11,0.0,1086.66
+ORD-1013,2025-12-20,East,Services,Enterprise Onboarding,CUST-118,12,2159.51,0.25,19435.59
+ORD-1014,2025-12-20,North,Hardware,EdgeGateway Pro,CUST-121,6,1556.53,0.0,9339.18
+ORD-1015,2025-12-21,North,Software,DataGuard Security,CUST-105,28,822.97,0.25,17282.37
+ORD-1016,2025-12-22,East,Software,DataGuard Security,CUST-111,14,859.59,0.0,12034.26
+ORD-1017,2025-12-25,Central,Software,DataGuard Security,CUST-107,4,881.09,0.12,3101.44
+ORD-1018,2026-01-03,East,Hardware,SmartSensor Hub,CUST-122,6,407.51,0.2,1956.05
+ORD-1019,2026-01-03,West,Services,Managed Support Plan,CUST-105,3,917.4,0.0,2752.2
+ORD-1020,2026-01-04,North,Analytics,ForecastLite Add-on,CUST-104,2,233.59,0.2,373.74
+ORD-1021,2026-01-07,West,Software,DataGuard Security,CUST-123,9,832.52,0.2,5994.14
+ORD-1022,2026-01-08,North,Analytics,PulseBI Suite,CUST-125,9,1375.19,0.2,9901.37
+ORD-1023,2026-01-17,South,Hardware,SmartSensor Hub,CUST-125,10,408.34,0.05,3879.23
+ORD-1024,2026-01-18,South,Software,LegacyConnector Basic,CUST-124,2,179.84,0.0,359.68
+ORD-1025,2026-01-18,West,Hardware,EdgeGateway Pro,CUST-105,3,1493.18,0.25,3359.65
+ORD-1026,2026-01-22,East,Services,Managed Support Plan,CUST-112,4,930.9,0.08,3425.71
+ORD-1027,2026-01-23,West,Analytics,ForecastLite Add-on,CUST-119,4,232.72,0.08,856.41
+ORD-1028,2026-01-26,West,Analytics,PulseBI Suite,CUST-115,8,1390.04,0.0,11120.32
+ORD-1029,2026-01-30,West,Analytics,ForecastLite Add-on,CUST-110,1,235.02,0.0,235.02
+ORD-1030,2026-01-31,West,Software,CloudSync Enterprise,CUST-117,5,1241.18,0.08,5709.43
+ORD-1031,2026-02-02,East,Services,Enterprise Onboarding,CUST-108,1,2281.1,0.0,2281.1
+ORD-1032,2026-02-05,North,Software,CloudSync Enterprise,CUST-125,4,1223.81,0.0,4895.24
+ORD-1033,2026-02-05,North,Services,Managed Support Plan,CUST-109,13,960.2,0.1,11234.34
+ORD-1034,2026-02-07,East,Hardware,EdgeGateway Pro,CUST-105,15,1517.46,0.2,18209.52
+ORD-1035,2026-02-10,South,Analytics,PulseBI Suite,CUST-111,2,1443.65,0.25,2165.48
+ORD-1036,2026-02-11,South,Software,LegacyConnector Basic,CUST-125,1,173.85,0.08,159.94
+ORD-1037,2026-02-15,Central,Software,DataGuard Security,CUST-131,9,851.97,0.25,5750.8
+ORD-1038,2026-02-16,North,Hardware,EdgeGateway Pro,CUST-118,2,1558.24,0.1,2804.83
+ORD-1039,2026-02-17,North,Software,LegacyConnector Basic,CUST-134,2,178.12,0.05,338.43
+ORD-1040,2026-02-19,East,Services,Managed Support Plan,CUST-123,9,951.73,0.1,7709.01
+ORD-1041,2026-02-26,Central,Software,CloudSync Enterprise,CUST-129,10,1205.35,0.2,9642.8
+ORD-1042,2026-02-28,North,Services,Managed Support Plan,CUST-110,9,921.11,0.08,7626.79
+ORD-1043,2026-03-01,West,Analytics,PulseBI Suite,CUST-108,14,1393.49,0.15,16582.53
+ORD-1044,2026-03-02,North,Hardware,EdgeGateway Pro,CUST-114,8,1512.75,0.25,9076.5
+ORD-1045,2026-03-04,West,Services,Managed Support Plan,CUST-118,3,951.51,0.25,2140.9
+ORD-1046,2026-03-06,East,Hardware,EdgeGateway Pro,CUST-131,10,1543.69,0.08,14201.95
+ORD-1047,2026-03-09,North,Software,DataGuard Security,CUST-103,18,848.01,0.08,14043.05
+ORD-1048,2026-03-13,West,Hardware,SmartSensor Hub,CUST-111,15,424.75,0.15,5415.56
+ORD-1049,2026-03-14,South,Hardware,EdgeGateway Pro,CUST-119,-4,1500.0,0.0,-6000.0
+ORD-1050,2026-03-17,West,Software,LegacyConnector Basic,CUST-104,4,184.74,0.0,738.96
+ORD-1051,2026-03-18,North,Analytics,PulseBI Suite,CUST-134,5,1405.11,0.12,6182.48
+ORD-1052,2026-03-19,East,Hardware,EdgeGateway Pro,CUST-112,2,1547.87,0.08,2848.08
+ORD-1053,2026-03-20,West,Hardware,SmartSensor Hub,CUST-113,20,413.59,0.15,7031.03
+ORD-1054,2026-03-22,North,Analytics,PulseBI Suite,CUST-134,18,1389.51,0.05,23760.62
+ORD-1055,2026-03-22,South,Services,Enterprise Onboarding,CUST-106,4,2143.43,0.1,7716.35
+ORD-1056,2026-03-22,East,Software,DataGuard Security,CUST-115,7,820.76,0.12,5055.88
+ORD-1057,2026-03-27,South,Hardware,EdgeGateway Pro,CUST-133,3,1466.75,0.08,4048.23
+ORD-1058,2026-03-30,South,Hardware,SmartSensor Hub,CUST-131,6,432.82,0.0,2596.92
+ORD-1059,2026-04-05,North,Software,CloudSync Enterprise,CUST-133,17,1158.99,0.15,16747.41
+ORD-1060,2026-04-09,West,Hardware,SmartSensor Hub,CUST-105,18,416.07,0.05,7114.8
+ORD-1061,2026-04-10,West,Services,Managed Support Plan,CUST-105,22,935.59,0.08,18936.34
+ORD-1062,2026-04-11,West,Software,CloudSync Enterprise,CUST-118,22,1242.27,0.05,25963.44
+ORD-1063,2026-04-12,North,Hardware,EdgeGateway Pro,CUST-132,9,1504.59,0.25,10155.98
+ORD-1064,2026-04-13,South,Services,Managed Support Plan,CUST-133,8,940.91,0.0,7527.28
+ORD-1065,2026-04-15,West,Software,DataGuard Security,CUST-131,15,866.05,0.0,12990.75
+ORD-1066,2026-04-15,North,Software,CloudSync Enterprise,CUST-119,5,1228.94,0.25,4608.53
+ORD-1067,2026-04-15,South,Software,DataGuard Security,CUST-111,10,832.81,0.1,7495.29
+ORD-1068,2026-04-18,East,Hardware,MicroDock Mini,CUST-124,5,109.36,0.25,410.1
+ORD-1069,2026-04-20,East,Hardware,EdgeGateway Pro,CUST-113,5,1465.22,0.12,6446.97
+ORD-1070,2026-04-23,North,Hardware,EdgeGateway Pro,CUST-118,14,1447.47,0.15,17224.89
+ORD-1071,2026-04-25,Central,Services,Enterprise Onboarding,CUST-118,3,2237.58,0.08,6175.72
+ORD-1072,2026-04-26,East,Software,CloudSync Enterprise,CUST-118,14,1154.79,0.12,14227.01
+ORD-1073,2026-04-29,East,Software,CloudSync Enterprise,CUST-120,8,1175.42,0.0,9403.36
+ORD-1074,2026-04-29,Central,Software,DataGuard Security,CUST-118,7,827.96,0.25,4346.79
+ORD-1075,2026-05-01,South,Services,Managed Support Plan,CUST-104,9,944.57,0.2,6800.9
+ORD-1076,2026-05-02,South,Hardware,EdgeGateway Pro,CUST-130,9,1444.83,0.0,13003.47
+ORD-1077,2026-05-06,North,Hardware,EdgeGateway Pro,CUST-112,13,1531.35,0.15,16921.42
+ORD-1078,2026-05-08,East,Services,Enterprise Onboarding,CUST-128,8,2225.68,0.2,14244.35
+ORD-1079,2026-05-09,Central,Hardware,SmartSensor Hub,CUST-101,27,403.85,0.25,8177.96
+ORD-1080,2026-05-09,Central,Software,DataGuard Security,CUST-101,15,880.47,0.0,13207.05
+ORD-1081,2026-05-11,Central,Hardware,SmartSensor Hub,CUST-118,15,428.42,0.15,5462.35
+ORD-1082,2026-05-11,North,Hardware,SmartSensor Hub,CUST-105,30,430.01,0.12,11352.26
+ORD-1083,2026-05-13,South,Software,CloudSync Enterprise,CUST-132,9,1175.31,0.1,9520.01
+ORD-1084,2026-05-14,South,Services,Managed Support Plan,CUST-128,3,945.1,0.25,2126.48
+ORD-1085,2026-05-19,South,Services,Enterprise Onboarding,CUST-112,4,2218.64,0.0,8874.56
+ORD-1086,2026-05-22,East,Hardware,EdgeGateway Pro,CUST-118,5,1557.69,0.25,5841.34
+ORD-1087,2026-05-22,West,Services,Enterprise Onboarding,CUST-133,8,2256.73,0.0,18053.84
+ORD-1088,2026-05-22,East,Services,Managed Support Plan,CUST-127,0,950.0,0.0,2850.0
+ORD-1089,2026-05-25,Central,Hardware,MicroDock Mini,CUST-101,4,110.67,0.15,376.28
+ORD-1090,2026-05-28,East,Hardware,SmartSensor Hub,CUST-123,4,414.87,0.15,1410.56
+ORD-1091,2026-05-31,North,Hardware,SmartSensor Hub,CUST-110,9,419.11,0.0,3771.99
+ORD-1092,2026-05-31,East,Services,Managed Support Plan,CUST-130,9,947.33,0.1,7673.37
+ORD-1093,2026-06-03,South,Analytics,PulseBI Suite,CUST-124,9,1432.56,0.08,11861.6
+ORD-1094,2026-06-03,East,Hardware,SmartSensor Hub,CUST-124,12,404.07,0.08,4460.93
+ORD-1095,2026-06-04,Central,Hardware,EdgeGateway Pro,CUST-101,5,1457.9,0.1,6560.55
+ORD-1096,2026-06-06,North,Services,Managed Support Plan,CUST-118,20,964.39,0.2,15430.24
+ORD-1097,2026-06-07,North,Services,Enterprise Onboarding,CUST-130,7,2284.57,0.08,14712.63
+ORD-1098,2026-06-09,North,Software,CloudSync Enterprise,CUST-114,4,1223.32,0.05,4648.62
+ORD-1099,2026-06-10,North,Software,CloudSync Enterprise,CUST-125,9,1178.33,0.0,10604.97
+ORD-1100,2026-06-10,North,Software,CloudSync Enterprise,CUST-118,7,1217.99,0.1,7673.34
+ORD-1101,2026-06-15,Central,Analytics,PulseBI Suite,CUST-105,9,1418.36,0.12,11233.41
+ORD-1102,2026-06-15,North,Software,DataGuard Security,CUST-111,14,852.72,0.2,9550.46
+ORD-1103,2026-06-16,East,Hardware,EdgeGateway Pro,CUST-122,6,1482.22,0.2,7114.66
+ORD-1104,2026-06-18,North,Hardware,MicroDock Mini,CUST-130,5,106.5,0.0,532.5
+ORD-1105,2026-06-19,North,Services,Enterprise Onboarding,CUST-103,7,2277.63,0.2,12754.73
+ORD-1106,2026-06-20,South,Analytics,PulseBI Suite,CUST-126,4,1373.64,0.0,5494.56
+ORD-1107,2026-06-21,North,Software,CloudSync Enterprise,CUST-101,9,1228.09,0.1,9947.53
+ORD-1108,2026-06-22,Central,Services,Managed Support Plan,CUST-130,11,974.43,0.0,10718.73
+ORD-1109,2026-06-25,West,Services,Enterprise Onboarding,CUST-133,8,2165.75,0.0,17326.0
+ORD-1110,2026-06-26,Central,Services,Managed Support Plan,CUST-109,8,920.72,0.08,6776.5
+ORD-1111,2026-07-02,West,Hardware,EdgeGateway Pro,CUST-118,16,1538.99,0.0,24623.84
+ORD-1112,2026-07-04,North,Services,Managed Support Plan,CUST-128,5,935.62,0.0,4678.1
+ORD-1113,2026-07-09,Central,Hardware,SmartSensor Hub,CUST-125,15,430.77,0.1,5815.39
+ORD-1114,2026-07-09,Central,Software,CloudSync Enterprise,CUST-108,12,1200.0,0.85,2160.0
+ORD-1115,2026-07-12,West,Software,DataGuard Security,CUST-135,8,875.13,0.08,6440.96
+ORD-1116,2026-07-13,South,Hardware,SmartSensor Hub,CUST-107,13,435.62,0.05,5379.91
+ORD-1117,2026-07-15,East,Hardware,EdgeGateway Pro,CUST-121,11,1545.52,0.0,17000.72
+ORD-1118,2026-07-16,South,Software,CloudSync Enterprise,CUST-117,7,1246.1,0.08,8024.88
+ORD-1119,2026-07-18,West,Software,CloudSync Enterprise,CUST-106,10,1242.92,0.05,11807.74
+ORD-1120,2026-07-19,West,Hardware,SmartSensor Hub,CUST-114,19,426.9,0.15,6894.43
+ORD-1121,2026-07-21,Central,Hardware,MicroDock Mini,CUST-117,3,108.43,0.0,325.29
+ORD-1122,2026-07-21,West,Analytics,PulseBI Suite,CUST-105,29,1376.26,0.2,31929.23
+ORD-1123,2026-07-22,Central,Services,Enterprise Onboarding,CUST-125,8,2221.58,0.2,14218.11
+ORD-1124,2026-07-24,North,Services,Managed Support Plan,CUST-120,5,945.94,0.2,3783.76
+ORD-1125,2026-07-25,Central,Services,Enterprise Onboarding,CUST-135,4,2143.94,0.15,7289.4
+ORD-1126,2026-07-28,North,Hardware,EdgeGateway Pro,CUST-127,9,1537.63,0.25,10379.0
+ORD-1127,2026-08-01,East,Hardware,EdgeGateway Pro,CUST-107,2,1496.34,0.1,2693.41
+ORD-1128,2026-08-03,South,Hardware,EdgeGateway Pro,CUST-109,2,1534.38,0.12,2700.51
+ORD-1129,2026-08-06,North,Services,Managed Support Plan,CUST-127,7,949.82,0.05,6316.3
+ORD-1130,2026-08-08,East,Software,LegacyConnector Basic,CUST-129,1,179.05,0.0,179.05
+ORD-1131,2026-08-08,West,Software,CloudSync Enterprise,CUST-101,27,1196.66,0.1,29078.84
+ORD-1132,2026-08-11,East,Hardware,EdgeGateway Pro,CUST-112,19,1543.12,0.15,24921.39
+ORD-1133,2026-08-11,Central,Software,CloudSync Enterprise,CUST-107,5,1202.99,0.05,5714.2
+ORD-1134,2026-08-17,South,Hardware,EdgeGateway Pro,CUST-118,3,1503.11,0.2,3607.46
+ORD-1135,2026-08-17,West,Software,CloudSync Enterprise,CUST-118,27,1180.33,0.12,28044.64
+ORD-1136,2026-08-19,West,Software,CloudSync Enterprise,CUST-102,14,1190.0,0.0,16660.0
+ORD-1137,2026-08-19,Central,Software,DataGuard Security,CUST-135,10,866.67,0.1,7800.03
+ORD-1138,2026-08-21,North,Services,Managed Support Plan,CUST-118,4,956.05,0.05,3632.99
+ORD-1139,2026-08-22,West,Analytics,PulseBI Suite,CUST-123,7,1415.56,0.15,8422.58
+ORD-1140,2026-08-23,North,Hardware,SmartSensor Hub,CUST-118,39,406.78,0.15,13484.76
+ORD-1141,2026-08-25,East,Hardware,SmartSensor Hub,CUST-128,12,433.56,0.0,5202.72
+ORD-1142,2026-08-25,Central,Services,Managed Support Plan,CUST-126,5,959.19,0.05,4556.15
+ORD-1143,2026-08-31,West,Software,DataGuard Security,CUST-133,12,818.44,0.0,9821.28
+ORD-1144,2026-09-02,West,Software,CloudSync Enterprise,CUST-118,6,1215.63,0.0,7293.78
+ORD-1145,2026-09-02,Central,Software,CloudSync Enterprise,CUST-125,8,1158.59,0.25,6951.54
+ORD-1146,2026-09-04,North,Hardware,MicroDock Mini,CUST-118,2,106.46,0.25,159.69
+ORD-1147,2026-09-05,West,Hardware,EdgeGateway Pro,CUST-128,12,1490.3,0.05,16989.42
+ORD-1148,2026-09-05,West,Hardware,SmartSensor Hub,CUST-101,15,403.7,0.08,5571.06
+ORD-1149,2026-09-07,West,Hardware,MicroDock Mini,CUST-106,4,110.39,0.12,388.57
+ORD-1150,2026-09-07,East,Hardware,SmartSensor Hub,CUST-105,6,412.52,0.05,2351.36
+ORD-1151,2026-09-11,South,Software,CloudSync Enterprise,CUST-118,19,1181.01,0.15,19073.31
+ORD-1152,2026-09-11,East,Analytics,PulseBI Suite,CUST-125,18,1423.76,0.15,21783.53
+ORD-1153,2026-09-12,North,Hardware,EdgeGateway Pro,CUST-101,19,1484.23,0.1,25380.33
+ORD-1154,2026-09-14,East,Hardware,EdgeGateway Pro,CUST-112,11,1554.43,0.2,13678.98
+ORD-1155,2026-09-16,West,Hardware,EdgeGateway Pro,CUST-119,12,1466.59,0.0,17599.08
+ORD-1156,2026-09-18,North,Analytics,PulseBI Suite,CUST-101,180,1400.0,0.05,239400.0
+ORD-1157,2026-09-19,West,Services,Managed Support Plan,CUST-127,6,947.83,0.25,4265.24
+ORD-1158,2026-09-19,West,Software,CloudSync Enterprise,CUST-118,21,1162.91,0.0,24421.11
+ORD-1159,2026-09-20,West,Services,Enterprise Onboarding,CUST-106,3,2262.09,0.25,5089.7
+ORD-1160,2026-09-24,Central,Hardware,SmartSensor Hub,CUST-119,3,405.24,0.2,972.58
+ORD-1161,2026-09-24,Central,Hardware,EdgeGateway Pro,CUST-117,6,1539.29,0.15,7850.38
+ORD-1162,2026-09-26,North,Hardware,MicroDock Mini,CUST-105,10,114.11,0.25,855.82
+ORD-1163,2026-09-28,West,Software,DataGuard Security,CUST-135,12,821.0,0.0,9852.0
+ORD-1164,2026-09-29,West,Analytics,PulseBI Suite,CUST-117,8,1347.66,0.12,9487.53
+ORD-1165,2026-10-01,East,Services,Managed Support Plan,CUST-102,5,932.77,0.1,4197.47
+ORD-1166,2026-10-01,North,Hardware,MicroDock Mini,CUST-130,5,108.15,0.0,540.75
+ORD-1167,2026-10-01,West,Hardware,EdgeGateway Pro,CUST-125,27,1467.61,0.25,29719.1
+ORD-1168,2026-10-03,North,Analytics,PulseBI Suite,CUST-129,20,1385.74,0.05,26329.06
+ORD-1169,2026-10-03,West,Analytics,PulseBI Suite,CUST-116,14,1352.81,0.1,17045.41
+ORD-1170,2026-10-04,West,Hardware,MicroDock Mini,CUST-125,9,112.92,0.12,894.33
+ORD-1171,2026-10-04,North,Software,CloudSync Enterprise,CUST-130,22,1214.93,0.05,25392.04
+ORD-1172,2026-10-05,North,Services,Managed Support Plan,CUST-111,14,962.31,0.2,10777.87
+ORD-1173,2026-10-06,West,Software,DataGuard Security,CUST-123,15,821.78,0.0,12326.7
+ORD-1174,2026-10-07,North,Services,Enterprise Onboarding,CUST-115,9,2132.22,0.1,17270.98
+ORD-1175,2026-10-07,South,Hardware,EdgeGateway Pro,CUST-132,10,1537.8,0.08,14147.76
+ORD-1176,2026-10-18,North,Hardware,MicroDock Mini,CUST-127,2,109.22,0.15,185.67
+ORD-1177,2026-10-19,North,Hardware,EdgeGateway Pro,CUST-130,16,1513.63,0.25,18163.56
+ORD-1178,2026-10-20,West,Software,CloudSync Enterprise,CUST-106,10,1193.27,0.1,10739.43
+ORD-1179,2026-10-21,West,Services,Enterprise Onboarding,CUST-105,5,2200.0,0.1,49500.0
+ORD-1180,2026-10-22,East,Services,Enterprise Onboarding,CUST-103,5,2181.57,0.0,10907.85
+ORD-1181,2026-10-24,East,Analytics,PulseBI Suite,CUST-109,10,1391.02,0.12,12240.98
+ORD-1182,2026-10-24,West,Hardware,EdgeGateway Pro,CUST-125,25,1453.68,0.25,27256.5
+ORD-1183,2026-10-27,East,Hardware,EdgeGateway Pro,CUST-129,1,1492.35,0.2,1193.88
+ORD-1184,2026-10-28,South,Analytics,PulseBI Suite,CUST-112,11,1355.6,0.25,11183.7
+ORD-1185,2026-10-30,West,Analytics,PulseBI Suite,CUST-123,17,1388.89,0.05,22430.57
+ORD-1186,2026-10-30,North,Hardware,EdgeGateway Pro,CUST-116,19,1516.82,0.1,25937.62
+ORD-1187,2026-10-31,Central,Services,Enterprise Onboarding,CUST-130,9,2231.88,0.12,17676.49
+ORD-1188,2026-11-02,North,Hardware,EdgeGateway Pro,CUST-121,17,1459.05,0.12,21827.39
+ORD-1189,2026-11-03,East,Analytics,ForecastLite Add-on,CUST-125,8,239.28,0.25,1435.68
+ORD-1190,2026-11-03,West,Services,Managed Support Plan,CUST-111,18,985.3,0.05,16848.63
+ORD-1191,2026-11-03,East,Hardware,EdgeGateway Pro,CUST-115,6,1461.63,0.08,8068.2
+ORD-1192,2026-11-03,South,Software,CloudSync Enterprise,CUST-115,2,1191.83,0.15,2026.11
+ORD-1193,2026-11-05,East,Software,LegacyConnector Basic,CUST-118,6,184.51,0.25,830.29
+ORD-1194,2026-11-08,West,Software,CloudSync Enterprise,CUST-120,7,1187.31,0.2,6648.94
+ORD-1195,2026-11-11,North,Services,Managed Support Plan,CUST-113,20,965.08,0.15,16406.36
+ORD-1196,2026-11-11,South,Services,Enterprise Onboarding,CUST-105,5,2125.58,0.0,10627.9
+ORD-1197,2026-11-15,Central,Software,DataGuard Security,CUST-117,5,871.55,0.05,4139.86
+ORD-1198,2026-11-17,North,Analytics,PulseBI Suite,CUST-112,36,1353.44,0.05,46287.65
+ORD-1199,2026-11-17,Central,Hardware,SmartSensor Hub,CUST-103,15,432.65,0.05,6165.26
+ORD-1200,2026-11-17,West,Hardware,EdgeGateway Pro,CUST-105,2,1478.24,0.0,2956.48
+ORD-1201,2026-11-19,North,Services,Enterprise Onboarding,CUST-118,3,2122.01,0.1,5729.43
+ORD-1202,2026-11-20,West,Software,CloudSync Enterprise,CUST-130,16,1229.67,0.05,18690.98
+ORD-1203,2026-11-23,Central,Software,DataGuard Security,CUST-124,2,877.6,0.0,1755.2
+ORD-1204,2026-11-24,West,Hardware,EdgeGateway Pro,CUST-110,12,1513.27,0.2,14527.39
+ORD-1205,2026-11-26,East,Analytics,PulseBI Suite,CUST-123,15,1365.08,0.2,16380.96
+ORD-1206,2026-11-27,East,Hardware,EdgeGateway Pro,CUST-101,11,1550.09,0.2,13640.79
+ORD-1207,2026-11-28,South,Hardware,EdgeGateway Pro,CUST-120,8,1515.77,0.1,10913.54
+ORD-1208,2026-11-28,North,Services,Managed Support Plan,CUST-122,5,966.07,0.25,3622.76
+ORD-1209,2026-11-28,North,Analytics,PulseBI Suite,CUST-118,44,1401.5,0.15,52416.1
+ORD-1210,2026-11-30,North,Hardware,EdgeGateway Pro,CUST-125,3,1534.71,0.12,4051.63
