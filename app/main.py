@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,9 @@ from app.session_manager import (  # noqa: E402
     load_datasets_into_session,
     run_conversational_turn,
 )
+from app.utils import dataframe_to_safe_csv_bytes  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 EXAMPLE_PROMPTS: Sequence[Tuple[str, str]] = (
     ("Revenue Leader", "Which region generated the highest revenue?"),
@@ -312,9 +316,12 @@ def _build_schema_quality_df(entry: TableCatalogEntry) -> pd.DataFrame:
 
 
 def _fetch_full_result_df(turn: Dict[str, Any], state: MutableMapping[str, Any]) -> Optional[pd.DataFrame]:
-    """Retrieve the full DataFrame for a turn via cached DuckDB SQL or preview fallback."""
+    """Retrieve current query output, or the saved preview for an older dataset version."""
+    data_is_current = turn.get("dataset_version", state.get("_dataset_version")) == state.get(
+        "_dataset_version"
+    )
     sql = turn.get("sql")
-    if sql:
+    if sql and data_is_current:
         try:
             res = execute_sql(state["con"], sql, use_cache=True)
             return res.dataframe
@@ -479,6 +486,11 @@ def _render_sidebar(
             f"Model `{active_settings.llm_model}` · Limit {active_settings.max_upload_mb} MB"
         )
         api_key_override = _render_api_key_controls(active_settings)
+        if active_settings.has_gemini_api_key or api_key_override:
+            st.caption(
+                "Gemini analysis sends dataset samples, chat context, and selected query-result "
+                "rows to Google. Avoid confidential data."
+            )
         st.markdown("---")
         _render_dataset_controls(state, active_settings)
         _render_sidebar_actions(state, active_settings)
@@ -534,6 +546,10 @@ def _render_assistant_turn(
         st.markdown(bullets)
 
     result_df = _fetch_full_result_df(turn, state)
+    if turn.get("dataset_version", state.get("_dataset_version")) != state.get(
+        "_dataset_version"
+    ):
+        st.info("The active datasets changed after this answer; showing its saved result preview.")
     fig = build_chart_safe(result_df, turn.get("chart"))
     if fig is not None:
         st.plotly_chart(fig, use_container_width=True, key=f"chart_{turn_idx}")
@@ -548,14 +564,13 @@ def _render_assistant_turn(
         for reason in anomalies.get("explanations") or []:
             st.markdown(f"- {reason}")
 
-    has_table = result_df is not None and not result_df.empty
     has_sql = bool(turn.get("sql"))
     has_pandas = bool(turn.get("pandas_code"))
     has_reasoning = bool(turn.get("reasoning"))
     has_anom_records = isinstance(anomalies, dict) and bool(anomalies.get("records"))
 
     tab_specs: List[Tuple[str, str]] = []
-    if has_table:
+    if result_df is not None and not result_df.empty:
         tab_specs.append(("table", f"Data ({len(result_df):,} rows)"))
     if has_anom_records:
         tab_specs.append(("anomalies", "Anomaly Records"))
@@ -574,7 +589,7 @@ def _render_assistant_turn(
                     st.dataframe(result_df, width="stretch", hide_index=True)
                     st.download_button(
                         "Download Result CSV",
-                        data=result_df.to_csv(index=False).encode("utf-8"),
+                        data=dataframe_to_safe_csv_bytes(result_df),
                         file_name=f"datalens_result_{turn_idx}.csv",
                         mime="text/csv",
                         key=f"download_csv_{turn_idx}",
@@ -584,7 +599,7 @@ def _render_assistant_turn(
                     st.dataframe(anom_df, width="stretch", hide_index=True)
                     st.download_button(
                         "Download Anomalies CSV",
-                        data=anom_df.to_csv(index=False).encode("utf-8"),
+                        data=dataframe_to_safe_csv_bytes(anom_df),
                         file_name=f"datalens_anomalies_{turn_idx}.csv",
                         mime="text/csv",
                         key=f"download_anom_{turn_idx}",
@@ -631,6 +646,8 @@ def _render_sql_workbench_tab(state: MutableMapping[str, Any]) -> None:
         height=130,
         key="workbench_sql_input",
     )
+    if not isinstance(sql_input, str):
+        sql_input = ""
     state["_workbench_sql"] = sql_input
 
     if st.button("Execute SQL", type="primary", key="run_workbench_sql"):
@@ -653,7 +670,7 @@ def _render_sql_workbench_tab(state: MutableMapping[str, Any]) -> None:
         if not res.dataframe.empty:
             st.download_button(
                 "Download SQL Result CSV",
-                data=res.dataframe.to_csv(index=False).encode("utf-8"),
+                data=dataframe_to_safe_csv_bytes(res.dataframe),
                 file_name="datalens_sql_result.csv",
                 mime="text/csv",
                 key="download_workbench_csv",
@@ -752,9 +769,10 @@ def main() -> None:
                         status.update(label="Configuration required", state="error", expanded=False)
                         st.error(str(exc))
                         return
-                    except Exception as exc:
+                    except Exception:
+                        logger.exception("Analysis request failed")
                         status.update(label="Analysis failed", state="error", expanded=False)
-                        st.error(f"Analysis failed: {exc}")
+                        st.error("Analysis failed. Check the app logs or try rephrasing your question.")
                         return
 
         st.rerun()

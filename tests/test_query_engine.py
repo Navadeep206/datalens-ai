@@ -13,6 +13,7 @@ from app.query_engine import (
     PandasQueryResult,
     QueryResult,
     clear_query_cache,
+    create_safe_connection,
     execute_pandas_query,
     execute_sql,
 )
@@ -29,7 +30,7 @@ def reset_cache() -> None:
 
 
 def _load_sample_db() -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect(":memory:")
+    con = create_safe_connection()
     load_multiple_csvs(
         con,
         [
@@ -38,6 +39,32 @@ def _load_sample_db() -> duckdb.DuckDBPyConnection:
         ],
     )
     return con
+
+
+def test_create_safe_connection_disables_external_access() -> None:
+    con = create_safe_connection()
+    assert con.execute("SELECT current_setting('enable_external_access')").fetchone()[0] is False
+
+
+def test_execute_sql_rejects_unrestricted_connections() -> None:
+    con = duckdb.connect(":memory:")
+    with pytest.raises(ValueError, match="external access disabled"):
+        execute_sql(con, "SELECT 1")
+
+
+def test_execute_sql_cache_is_scoped_to_connection() -> None:
+    first_con = create_safe_connection()
+    second_con = create_safe_connection()
+    first_con.execute("CREATE TABLE metrics AS SELECT 100 AS value")
+    second_con.execute("CREATE TABLE metrics AS SELECT 250 AS value")
+
+    first = execute_sql(first_con, "SELECT SUM(value) AS total FROM metrics")
+    second = execute_sql(second_con, "SELECT SUM(value) AS total FROM metrics")
+
+    assert first.cached is False
+    assert second.cached is False
+    assert first.dataframe.iloc[0]["total"] == 100
+    assert second.dataframe.iloc[0]["total"] == 250
 
 
 def test_execute_sql_select_with_cte_comments_and_joins() -> None:
@@ -131,7 +158,7 @@ def test_execute_sql_raises_runtime_error_on_bad_syntax_or_missing_table() -> No
 
 
 def test_execute_sql_cache_hit_and_schema_invalidation() -> None:
-    con = duckdb.connect(":memory:")
+    con = create_safe_connection()
     con.execute("CREATE OR REPLACE TABLE metrics AS SELECT 1 AS id, 100 AS val")
 
     first = execute_sql(con, "SELECT SUM(val) AS total FROM metrics")
@@ -220,6 +247,20 @@ def test_execute_pandas_query_blocks_unsafe_or_invalid_code(unsafe_code: str) ->
     dfs = {"t": pd.DataFrame({"a": [1, 2]})}
     with pytest.raises(ValueError):
         execute_pandas_query(dfs, unsafe_code)
+
+
+def test_execute_pandas_cache_detects_changes_outside_large_frame_samples() -> None:
+    df = pd.DataFrame({"value": range(2501)})
+    dfs = {"metrics": df}
+    code = 'result = int(dfs["metrics"]["value"].sum())'
+
+    first = execute_pandas_query(dfs, code)
+    df.loc[1250, "value"] = -5000
+    second = execute_pandas_query(dfs, code)
+
+    assert first.cached is False
+    assert second.cached is False
+    assert second.summary["value"] == int(df["value"].sum())
 
 
 def test_execute_pandas_query_missing_column_and_cache_invalidation() -> None:

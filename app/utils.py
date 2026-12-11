@@ -27,6 +27,25 @@ def df_to_clean_records(
     ]
 
 
+def dataframe_to_safe_csv_bytes(df: pd.DataFrame) -> bytes:
+    """Serialize a DataFrame while neutralizing spreadsheet formula cells."""
+    safe_df = df.copy()
+
+    def escape_formula(value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        formula_candidate = value.lstrip(" \t\r\n")
+        if value.startswith(("\t", "\r", "\n")) or formula_candidate.startswith(
+            ("=", "+", "-", "@")
+        ):
+            return "'" + value
+        return value
+
+    for column in safe_df.columns:
+        safe_df[column] = safe_df[column].map(escape_formula)
+    return safe_df.to_csv(index=False).encode("utf-8")
+
+
 def is_numeric_metric_series(series: pd.Series) -> bool:
     """Return True if a Series is numeric and not boolean."""
     return bool(

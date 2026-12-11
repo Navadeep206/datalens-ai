@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, MutableMapping, Optional, Sequence
+from typing import Any, Dict, List, MutableMapping, Optional, Sequence, cast
 
 import duckdb
 
@@ -16,7 +16,7 @@ from app.ingestion import (
     sanitize_identifier,
 )
 from app.llm_analyst import AnalystResponse, LLMAnalyst
-from app.query_engine import QueryResult, clear_query_cache
+from app.query_engine import QueryResult, clear_query_cache, create_safe_connection
 from app.utils import df_to_clean_records
 
 MAX_PREVIEW_ROWS = 5
@@ -37,6 +37,7 @@ class ConversationTurn:
     reasoning: Optional[str] = None
     result_preview: Optional[Dict[str, Any]] = None
     anomalies: Optional[Dict[str, Any]] = None
+    dataset_version: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the turn into a plain dictionary suitable for session state."""
@@ -47,16 +48,18 @@ def _get_default_state() -> MutableMapping[str, Any]:
     """Lazily resolve Streamlit's `st.session_state` when no explicit state dict is passed."""
     import streamlit as st
 
-    return st.session_state
+    return cast(MutableMapping[str, Any], st.session_state)
 
 
 def _is_duckdb_connection_valid(con: Any) -> bool:
-    """Verify that an object is an open, usable DuckDB connection."""
+    """Verify a DuckDB connection is open and has external access disabled."""
     if con is None or not hasattr(con, "execute"):
         return False
     try:
-        con.execute("SELECT 1").fetchone()
-        return True
+        setting = con.execute(
+            "SELECT current_setting('enable_external_access')"
+        ).fetchone()
+        return setting is not None and setting[0] is False
     except duckdb.Error:
         return False
 
@@ -67,14 +70,21 @@ def ensure_session_state(
     """Initialize or repair required session keys safely across Streamlit reruns."""
     target = _get_default_state() if state is None else state
 
+    current_version = target.get("_dataset_version", 0)
+    if not isinstance(current_version, int):
+        current_version = 0
+
     con = target.get("con")
     if not _is_duckdb_connection_valid(con):
-        con = duckdb.connect(":memory:")
+        con = create_safe_connection()
         target["con"] = con
         target["datasets"] = []
         target["dfs"] = {}
         target["catalog"] = build_data_catalog(con, [])
+        target["_dataset_version"] = current_version + 1
     else:
+        con = cast(duckdb.DuckDBPyConnection, con)
+        target["_dataset_version"] = current_version
         if not isinstance(target.get("datasets"), list):
             target["datasets"] = []
         if not isinstance(target.get("dfs"), dict):
@@ -152,6 +162,7 @@ def append_assistant_turn(
         reasoning=response.reasoning or None,
         result_preview=_serialize_result_preview(response.query_result),
         anomalies=_serialize_anomalies(response.anomaly_report),
+        dataset_version=target["_dataset_version"],
     ).to_dict()
     target["messages"].append(turn)
     return turn
@@ -237,6 +248,11 @@ def _drop_all_duckdb_tables(con: duckdb.DuckDBPyConnection) -> None:
         con.execute(f'DROP TABLE IF EXISTS "{safe_name}"')
 
 
+def _bump_dataset_version(state: MutableMapping[str, Any]) -> None:
+    """Mark saved analysis results as stale after the active datasets change."""
+    state["_dataset_version"] = int(state.get("_dataset_version", 0)) + 1
+
+
 def load_datasets_into_session(
     files: Sequence[Any],
     state: Optional[MutableMapping[str, Any]] = None,
@@ -248,6 +264,7 @@ def load_datasets_into_session(
 
     if replace:
         _drop_all_duckdb_tables(con)
+        _bump_dataset_version(target)
         target["datasets"] = []
         target["dfs"] = {}
         target["catalog"] = build_data_catalog(con, [])
@@ -266,6 +283,7 @@ def load_datasets_into_session(
 
         target["datasets"] = list(existing_by_table.values())
         target["catalog"] = build_data_catalog(con, target["datasets"])
+        _bump_dataset_version(target)
         clear_query_cache()
 
     return batch
@@ -289,6 +307,7 @@ def remove_dataset_from_session(
     target["dfs"].pop(table_name, None)
     target["datasets"] = remaining
     target["catalog"] = build_data_catalog(con, remaining)
+    _bump_dataset_version(target)
     clear_query_cache()
     return True
 
@@ -301,6 +320,7 @@ def clear_datasets(state: Optional[MutableMapping[str, Any]] = None) -> None:
     target["datasets"] = []
     target["dfs"] = {}
     target["catalog"] = build_data_catalog(con, [])
+    _bump_dataset_version(target)
     clear_query_cache()
 
 

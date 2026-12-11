@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from app.ingestion import build_data_catalog, load_multiple_csvs
+from app.query_engine import create_safe_connection
 from app.llm_analyst import (
     AnalystResponse,
     LLMAnalyst,
@@ -23,7 +24,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _setup_sample_context():
-    con = duckdb.connect(":memory:")
+    con = create_safe_connection()
     batch = load_multiple_csvs(
         con,
         [

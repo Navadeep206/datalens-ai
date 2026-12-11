@@ -13,7 +13,7 @@ DataLens AI enables business users and analysts to upload one or more CSV datase
 - **Two-Step Grounded AI Analyst (`app/llm_analyst.py`):**
   1. **Plan:** Generates read-only DuckDB SQL, optional equivalent Pandas code, chart specifications, and anomaly scan triggers from the dataset catalog and chat history.
   2. **Execute & Synthesize:** Runs queries against DuckDB (with up to 2 automatic SQL self-correction retries on errors) and passes real result rows back to the LLM to synthesize grounded answers, 2–4 business insights, and step-by-step reasoning without hallucinating numbers.
-- **Safe Query Execution Engine (`app/query_engine.py`):** Enforces read-only `SELECT`/`WITH` SQL (blocking DDL/DML/admin commands and multi-statement `;`), caps returned rows (`DEFAULT_QUERY_ROW_LIMIT=1000`), provides an AST-sandboxed `execute_pandas_query` helper, and caches results with schema/data-fingerprint invalidation.
+- **Restricted Query Execution (`app/query_engine.py`):** Accepts single-statement `SELECT`/`WITH` SQL, rejects write/admin keywords, requires a DuckDB connection with external file access disabled, caps returned rows (`DEFAULT_QUERY_ROW_LIMIT=1000`), and caches results using connection-scoped SQL keys and full DataFrame content fingerprints. The Pandas AST restrictions are defense-in-depth, not an isolation boundary.
 - **Automated Anomaly Detection (`app/anomalies.py`):** Flags numeric outliers via IQR fences (`1.5×`) or z-score (`|z| > 3.0`) and period-level spikes/drops (`D`/`W`/`M`, `|z| >= 2.0`, median/MAD fallback) with human-readable explanations.
 - **Interactive Visualizations (`app/charts.py`):** Builds responsive Plotly charts (`bar`, `line`, `pie`, `scatter`, plus `area`, `box`, and `histogram`) validated against actual query output columns.
 - **Conversational Session Flow & Exports (`app/session_manager.py`, `app/main.py`):** Retains multi-turn context (`format_history_for_llm`) for follow-up questions, supports `"Clear Chat"` and `"Run Anomaly Scan"`, and provides `"Download Result CSV"` and `"Download Session Summary (.md)"` exports.
@@ -33,7 +33,7 @@ flowchart TD
 
     Session -->|"Question + Catalog + History"| LLM["LLM Analyst (app/llm_analyst.py)"]
     LLM -->|"Step 1: JSON Plan (SQL, Chart, Anomaly Flag)"| Query["Safe SQL / Pandas Engine (app/query_engine.py)"]
-    Query -->|"Validated SELECT / WITH"| DuckDB
+    Query -->|"Validated SELECT / WITH (external access disabled)"| DuckDB
     DuckDB -->|"Result DataFrame"| Query
     Query -->|"Error Feedback (up to 2 retries)"| LLM
 
@@ -80,6 +80,7 @@ datalens-ai/
 │   └── test_charts_and_ui.py
 ├── .env.example
 ├── .gitignore
+├── .dockerignore
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
@@ -144,7 +145,7 @@ pytest -v
 
    ```bash
    docker build -t datalens-ai .
-   docker run --rm -p 8501:8501 --env-file .env datalens-ai
+   docker run --rm -p 127.0.0.1:8501:8501 --env-file .env datalens-ai
    ```
 
    Access the running container at `http://localhost:8501`.
@@ -174,23 +175,25 @@ The `data/` directory ships with a reproducible dataset generator (`data/generat
 
 ## Screenshots & Demo Video
 
-> Add your screenshots and 10–30 second demo walkthrough before final submission.
+> **Submission assets still need to be recorded and added.** Include a 10–30 second walkthrough and both screenshots before submitting.
 
-- **Demo Video (10–30s):** `[Watch Demo Video](docs/demo.mp4)` *(replace with your recorded screen-capture link or repo file)*
+- **Demo Video (10–30s):** [Add a video link or `docs/demo.mp4`](docs/demo.mp4)
 - **Workspace & Chart View:**
-  `![DataLens AI Workspace](docs/screenshot-workspace.png)`
+  ![DataLens AI Workspace](docs/screenshot-workspace.png)
 - **Anomaly Detection & Reasoning:**
-  `![DataLens AI Anomaly Scan](docs/screenshot-anomalies.png)`
+  ![DataLens AI Anomaly Scan](docs/screenshot-anomalies.png)
 
 ---
 
 ## Assumptions & Implementation Notes
 
-- **Read-Only SQL Guardrails:** `app/query_engine.py` masks string literals and comments, restricts queries to single statements starting with `SELECT` or `WITH`, and rejects write/DDL/admin keywords (`DROP`, `DELETE`, `UPDATE`, `INSERT`, `ALTER`, `TRUNCATE`, `CREATE`, `REPLACE`, `ATTACH`, `DETACH`, `COPY`, `PRAGMA`, `EXPORT`, `IMPORT`, `CALL`, `SET`, `VACUUM`, `INSTALL`, `LOAD`).
-- **Restricted Pandas Sandbox:** `execute_pandas_query` validates AST nodes before execution, blocking `import`/`from` statements, private/dunder attribute access, and dangerous builtins, exposing only `pd`, `np`, copied `dfs`, and pure-Python collection helpers.
+- **SQL Guardrails:** `app/query_engine.py` masks string literals and comments, restricts queries to single statements starting with `SELECT` or `WITH`, and rejects write/DDL/admin keywords. App-managed DuckDB connections disable external file access, and SQL execution refuses unrestricted connections. These checks reduce risk but are not a substitute for authentication, resource isolation, and an allowlist if the service is exposed to untrusted users.
+- **Restricted Pandas Evaluation:** `execute_pandas_query` validates AST nodes before execution, blocking imports, private/dunder attribute access, and selected dangerous builtins. It exposes `pd`, `np`, copied `dfs`, and collection helpers, but it is not an operating-system sandbox and does not impose a hard execution time or memory limit.
 - **Row Caps for UI Responsiveness:** Queries are automatically wrapped with `LIMIT max_rows + 1` (default `1000`, configurable via `DEFAULT_QUERY_ROW_LIMIT`) to detect truncation without freezing the browser.
 - **Anomaly Thresholds & Edge Cases:**
   - Numeric outliers default to `1.5 × IQR` fences (or `|z| > 3.0` for z-score), skip ID-like columns (`id`, `*_id`) unless explicitly specified, and safely skip columns with `< 4` valid rows or zero variance.
   - Time-series detection aggregates by `"D"`, `"W"`, or `"M"` periods (`|z| >= 2.0`, with median/MAD fallback when standard deviation is zero).
 - **LLM Grounding & Self-Correction:** The LLM never computes numbers in isolation; all answers and insights in Step 2 are synthesized from actual executed DuckDB rows or anomaly scan outputs, with up to 2 automatic SQL correction retries on DuckDB syntax/schema errors.
-- **Cache Invalidation:** In-memory LRU query caches (`MAX_CACHE_ENTRIES = 128`) are keyed by normalized query text plus active DuckDB table OIDs/columns (or Pandas DataFrame shapes/hashes), automatically invalidating whenever CSVs are added, replaced, or cleared.
+- **Cache Invalidation:** In-memory LRU caches (`MAX_CACHE_ENTRIES = 128`) namespace SQL results per live DuckDB connection and use full DataFrame content hashes for Pandas results. Dataset versions prevent older conversation turns from silently rerunning against newly loaded data.
+- **LLM Data Sharing:** When Gemini is configured, dataset catalog context (including sample rows), recent chat history, and up to 40 query-result rows are sent to Google Gemini for planning and synthesis. Do not upload confidential data unless your organization permits this processing.
+- **Deployment Scope:** Docker Compose binds to `127.0.0.1` by default and mounts sample data read-only. The app has no built-in user authentication; do not publish it to a public or shared network without adding an authenticated access layer and further resource controls.

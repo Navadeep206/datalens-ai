@@ -12,11 +12,14 @@ from streamlit.testing.v1 import AppTest
 
 from app.charts import build_chart, build_chart_safe
 from app.main import (
+    _fetch_full_result_df,
     build_session_markdown_report,
     get_sample_data_paths,
     run_manual_anomaly_scan_turn,
 )
+from app.query_engine import create_safe_connection
 from app.session_manager import load_datasets_into_session
+from app.utils import dataframe_to_safe_csv_bytes
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -56,6 +59,33 @@ def test_build_chart_validation_and_safe_fallback() -> None:
 
     assert build_chart_safe(df, {"type": "radar", "x": "region", "y": "revenue"}) is None
     assert build_chart_safe(None, {"type": "bar", "x": "region", "y": "revenue"}) is None
+
+
+def test_csv_export_neutralizes_spreadsheet_formulas() -> None:
+    df = pd.DataFrame({"value": ["=1+1", "  @SUM(A1:A2)", "ordinary", 42]})
+
+    csv_text = dataframe_to_safe_csv_bytes(df).decode("utf-8")
+
+    assert "'=1+1" in csv_text
+    assert "'  @SUM(A1:A2)" in csv_text
+    assert "ordinary" in csv_text
+    assert "42" in csv_text
+
+
+def test_stale_assistant_turn_uses_saved_preview_not_new_dataset() -> None:
+    con = create_safe_connection()
+    con.execute("CREATE TABLE metrics AS SELECT 999 AS value")
+    state: Dict[str, Any] = {"con": con, "_dataset_version": 2}
+    old_turn = {
+        "sql": "SELECT value FROM metrics",
+        "dataset_version": 1,
+        "result_preview": {"sample_rows": [{"value": 100}]},
+    }
+
+    result = _fetch_full_result_df(old_turn, state)
+
+    assert result is not None
+    assert result.iloc[0]["value"] == 100
 
 
 def test_session_markdown_report_and_manual_anomaly_scan() -> None:

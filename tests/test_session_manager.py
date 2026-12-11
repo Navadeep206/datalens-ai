@@ -40,6 +40,7 @@ def test_ensure_session_state_initializes_and_repairs_closed_connection() -> Non
     ensure_session_state(state)
 
     assert isinstance(state["con"], duckdb.DuckDBPyConnection)
+    assert state["con"].execute("SELECT current_setting('enable_external_access')").fetchone()[0] is False
     assert state["datasets"] == []
     assert state["dfs"] == {}
     assert isinstance(state["catalog"], DataCatalog)
@@ -54,6 +55,16 @@ def test_ensure_session_state_initializes_and_repairs_closed_connection() -> Non
     assert state["messages"] == [{"role": "user", "content": "hi"}]
 
 
+def test_ensure_session_state_replaces_unrestricted_connection() -> None:
+    unrestricted = duckdb.connect(":memory:")
+    state: Dict[str, Any] = {"con": unrestricted}
+
+    ensure_session_state(state)
+
+    assert state["con"] is not unrestricted
+    assert state["con"].execute("SELECT current_setting('enable_external_access')").fetchone()[0] is False
+
+
 def test_dataset_lifecycle_and_cache_invalidation() -> None:
     state: Dict[str, Any] = {}
     batch = load_datasets_into_session(
@@ -65,6 +76,7 @@ def test_dataset_lifecycle_and_cache_invalidation() -> None:
     )
 
     assert batch.success_count == 2
+    initial_version = state["_dataset_version"]
     assert len(state["datasets"]) == 2
     assert set(state["dfs"].keys()) == {"sales_data", "regional_targets"}
     assert state["catalog"].table_count == 2
@@ -81,6 +93,7 @@ def test_dataset_lifecycle_and_cache_invalidation() -> None:
     res2 = execute_sql(state["con"], "SELECT COUNT(*) AS cnt FROM sales_data")
     assert res2.cached is False
     assert res2.dataframe.iloc[0]["cnt"] == 1
+    assert state["_dataset_version"] > initial_version
 
     # Remove single dataset
     assert remove_dataset_from_session("regional_targets", state=state) is True

@@ -7,13 +7,16 @@ import hashlib
 import re
 import threading
 import time
+import uuid
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 import duckdb
 import numpy as np
 import pandas as pd
+from pandas.util import hash_pandas_object
 
 from app.config import settings
 
@@ -133,6 +136,26 @@ class PandasQueryResult:
 _CACHE_LOCK = threading.RLock()
 _SQL_CACHE: "OrderedDict[str, QueryResult]" = OrderedDict()
 _PANDAS_CACHE: "OrderedDict[str, PandasQueryResult]" = OrderedDict()
+_CONNECTION_CACHE_IDS: "weakref.WeakKeyDictionary[duckdb.DuckDBPyConnection, str]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def create_safe_connection() -> duckdb.DuckDBPyConnection:
+    """Create an in-memory DuckDB connection with external file access disabled."""
+    return duckdb.connect(
+        ":memory:", config={"enable_external_access": "false"}
+    )
+
+
+def _connection_cache_id(con: duckdb.DuckDBPyConnection) -> str:
+    """Return a stable, per-live-connection namespace for SQL cache entries."""
+    with _CACHE_LOCK:
+        cache_id = _CONNECTION_CACHE_IDS.get(con)
+        if cache_id is None:
+            cache_id = uuid.uuid4().hex
+            _CONNECTION_CACHE_IDS[con] = cache_id
+        return cache_id
 
 
 def clear_query_cache() -> None:
@@ -268,7 +291,7 @@ def validate_read_only_sql(sql: str) -> str:
 
 
 def _compute_duckdb_fingerprint(con: duckdb.DuckDBPyConnection) -> str:
-    """Compute a fingerprint of the active DuckDB tables and columns."""
+    """Compute a per-connection fingerprint of active DuckDB tables and columns."""
     tables = con.execute(
         "SELECT table_name, table_oid, estimated_size "
         "FROM duckdb_tables() ORDER BY table_name"
@@ -277,7 +300,7 @@ def _compute_duckdb_fingerprint(con: duckdb.DuckDBPyConnection) -> str:
         "SELECT table_name, column_name, data_type "
         "FROM duckdb_columns() ORDER BY table_name, column_index"
     ).fetchall()
-    payload = repr((tables, columns)).encode("utf-8")
+    payload = repr((_connection_cache_id(con), tables, columns)).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -310,10 +333,10 @@ def execute_sql(
     max_rows: Optional[int] = None,
     use_cache: bool = True,
 ) -> QueryResult:
-    """Execute a validated read-only SQL query against DuckDB with row capping and caching.
+    """Execute a validated SQL query on a restricted DuckDB connection with row caps/cache.
 
     Args:
-        con: Active DuckDB connection.
+        con: DuckDB connection created with `create_safe_connection()`.
         sql: Read-only SQL query starting with `SELECT` or `WITH`.
         max_rows: Maximum rows to return (defaults to `settings.default_query_row_limit`).
         use_cache: Whether to read from and populate the in-memory query cache.
@@ -327,6 +350,23 @@ def execute_sql(
         raise ValueError(f"max_rows must be >= 1, got {effective_max_rows}.")
 
     cleaned_sql = validate_read_only_sql(sql)
+    try:
+        setting_row = con.execute(
+            "SELECT current_setting('enable_external_access')"
+        ).fetchone()
+        if setting_row is None:
+            raise ValueError("DuckDB did not return its external access setting.")
+        external_access_enabled = setting_row[0]
+    except duckdb.Error as exc:
+        raise ValueError(
+            "SQL execution requires a DuckDB connection with external access disabled."
+        ) from exc
+    if external_access_enabled:
+        raise ValueError(
+            "SQL execution requires a DuckDB connection with external access disabled. "
+            "Use create_safe_connection()."
+        )
+
     schema_fingerprint = _compute_duckdb_fingerprint(con)
     cache_key = f"{schema_fingerprint}::{_normalize_sql_for_cache(cleaned_sql, effective_max_rows)}"
 
@@ -413,7 +453,7 @@ def _to_native_value(value: Any) -> Any:
         return None
     if isinstance(value, (pd.Series, pd.DataFrame)):
         return value.to_dict()
-    if hasattr(value, "item"):
+    if isinstance(value, np.generic):
         return value.item()
     return value
 
@@ -458,18 +498,14 @@ def _normalize_pandas_output(
 
 
 def _compute_dfs_fingerprint(dfs: Dict[str, pd.DataFrame]) -> str:
-    """Compute a structural and bounded content fingerprint for DataFrames."""
+    """Compute a structural and full-content fingerprint for DataFrames."""
     parts = []
     for name in sorted(dfs.keys()):
         df = dfs[name]
         schema = [(str(col), str(dtype)) for col, dtype in zip(df.columns, df.dtypes)]
-        if df.empty:
-            content_hash = 0
-        elif len(df) <= 2000:
-            content_hash = int(pd.util.hash_pandas_object(df, index=True).sum())
-        else:
-            sample = pd.concat([df.head(500), df.tail(500)])
-            content_hash = int(pd.util.hash_pandas_object(sample, index=True).sum())
+        hash_values = cast(Any, hash_pandas_object)(df, index=True)
+        content = hash_values.values.tobytes()
+        content_hash = hashlib.sha256(content).hexdigest()
         parts.append((name, df.shape, schema, content_hash))
     return hashlib.sha256(repr(parts).encode("utf-8")).hexdigest()
 
