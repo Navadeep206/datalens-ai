@@ -72,6 +72,8 @@ datalens-ai/
 │   ├── generate_sample_data.py
 │   ├── sales_data.csv
 │   └── regional_targets.csv
+├── docs/
+│   └── screenshots/        # Application walkthrough screenshots for README
 ├── .env.example
 ├── .gitignore
 ├── .dockerignore
@@ -159,15 +161,75 @@ The `data/` directory ships with a reproducible dataset generator (`data/generat
 
 ---
 
-## Screenshots & Demo Video
+## Application Walkthrough & Screenshots
 
-> **Submission assets still need to be recorded and added.** Include a 10–30 second walkthrough and both screenshots before submitting.
+### Demo Video
 
-- **Demo Video (10–30s):** [Add a video link or `docs/demo.mp4`](docs/demo.mp4)
-- **Workspace & Chart View:**
-  ![DataLens AI Workspace](docs/screenshot-workspace.png)
-- **Anomaly Detection & Reasoning:**
-  ![DataLens AI Anomaly Scan](docs/screenshot-anomalies.png)
+- **Watch the 10–30s Live Walkthrough:** [DataLens AI Demo Video (Google Drive)](https://drive.google.com/file/d/1iB9G1RG_JoOXl9mW30K5ew6iG5w03pRQ/view?usp=sharing)
+
+---
+
+### 1. Onboarding & Data Source Setup
+
+![Onboarding & Data Source Setup](docs/screenshots/01-onboarding-workspace.jpg)
+
+*Landing workspace showing Gemini connection status (`gemini-2.5-flash`), multi-CSV drag-and-drop uploader, one-click **Load Sample Data**, and overview cards.*
+
+---
+
+### 2. Natural-Language Q&A, Insights & Interactive Charts
+
+![Natural-Language Q&A and Interactive Plotly Chart](docs/screenshots/02-nl-query-and-chart.jpg)
+
+*Asking "Which region generated the highest revenue?" returns a grounded answer (`$877,335.63` in North), bulleted key insights, an interactive Plotly bar chart, and sidebar table health cards with auto-detected join key (`region`).*
+
+---
+
+### 3. Multi-Line DuckDB SQL Generation & Table Scope Control
+
+![Generated Multi-Line DuckDB SQL and Target Table Scope](docs/screenshots/03-generated-sql-query.png)
+
+*Formatted multi-line DuckDB `SELECT` query generated for regional revenue aggregation alongside the sidebar **Target Table (AI & Anomaly Scope)** selector.*
+
+---
+
+### 4. Equivalent Pandas Analytics Code
+
+![Equivalent Pandas Code View](docs/screenshots/04-generated-pandas-code.png)
+
+*Side-by-side **Pandas** tab displaying the verified equivalent `groupby` and `sort_values` transformation against `dfs['sales_data']`.*
+
+---
+
+### 5. Step-by-Step Reasoning & Assumptions
+
+![Step-by-Step Reasoning and Assumptions](docs/screenshots/05-reasoning-and-assumptions.jpg)
+
+*Dedicated **Reasoning** tab explaining the grouping logic, aggregation column, sorting order, and absence of row truncation or anomalies.*
+
+---
+
+### 6. Inline Anomaly Detection Dashboard
+
+![Inline Anomaly Detection Dashboard](docs/screenshots/06-anomaly-scan-dashboard.jpg)
+
+*One-click **Run Anomaly Scan** targeting `sales_data`, displaying 15 flagged findings across KPI summary cards (`15` total, `14` numeric outliers, `1` time-series spike, `7` high severity) and an interactive deviation-score chart.*
+
+---
+
+### 7. Numeric Outlier Explanations (IQR Method)
+
+![Numeric Outlier Explanations](docs/screenshots/07-anomaly-outlier-explanations.jpg)
+
+*Plain-English outlier explanations comparing each flagged record in `revenue`, `units_sold`, and `discount_pct` against its upper IQR fence and median baseline.*
+
+---
+
+### 8. Time-Series Spike Detection & Scan Reasoning
+
+![Time-Series Spike Detection and Scan Reasoning](docs/screenshots/08-timeseries-anomaly-reasoning.jpg)
+
+*Monthly time-series spike detection (`2026-09` revenue of `439,415.01` vs. baseline `191,209.16`, `+129.8%`, `z-score +2.24`) followed by the full scan methodology under **Reasoning**.*
 
 ---
 
