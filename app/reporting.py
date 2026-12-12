@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, MutableMapping, Optional, Sequence
+from typing import Any, Dict, List, MutableMapping, Optional, Sequence, cast
 
 import pandas as pd
 
@@ -167,5 +167,5 @@ def build_schema_quality_df(entry: TableCatalogEntry) -> pd.DataFrame:
                 "Range / Stats": range_info,
             }
         )
-    return pd.DataFrame(rows)
+    return cast(pd.DataFrame, pd.DataFrame(rows))
 

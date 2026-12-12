@@ -192,8 +192,8 @@ def _assert_table_exists(con: duckdb.DuckDBPyConnection, table_name: str) -> Lis
 def _format_timestamp_bound(ts: pd.Timestamp) -> str:
     """Format a parsed timestamp concisely (date-only if midnight, else ISO datetime)."""
     if ts.hour == 0 and ts.minute == 0 and ts.second == 0 and ts.microsecond == 0:
-        return ts.strftime("%Y-%m-%d")
-    return ts.strftime("%Y-%m-%d %H:%M:%S")
+        return str(ts.strftime("%Y-%m-%d"))
+    return str(ts.strftime("%Y-%m-%d %H:%M:%S"))
 
 
 def _infer_varchar_date_range(

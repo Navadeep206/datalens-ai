@@ -54,7 +54,7 @@ def dataframe_to_safe_csv_bytes(df: pd.DataFrame) -> bytes:
 
     for column in safe_df.columns:
         safe_df[column] = safe_df[column].map(escape_formula)
-    return safe_df.to_csv(index=False).encode("utf-8")
+    return str(safe_df.to_csv(index=False)).encode("utf-8")
 
 
 def is_numeric_metric_series(series: pd.Series) -> bool:

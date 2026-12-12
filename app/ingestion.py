@@ -8,7 +8,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, cast
 
 import duckdb
 import pandas as pd
@@ -256,7 +256,7 @@ def _parse_csv_text(text: str, delimiter: str, filename: str) -> pd.DataFrame:
     if df.empty:
         raise ValueError(f"CSV file '{filename}' contains only blank rows.")
 
-    return df
+    return cast(pd.DataFrame, df)
 
 
 def _extract_sample_rows(df: pd.DataFrame, sample_size: int) -> List[Dict[str, Any]]:

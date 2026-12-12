@@ -7,7 +7,7 @@ import inspect
 import logging
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, MutableMapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, MutableMapping, Optional, Sequence, Tuple, cast
 
 import pandas as pd
 import streamlit as st
@@ -81,7 +81,7 @@ def _fetch_full_result_df(
 
     preview = turn.get("result_preview")
     if isinstance(preview, dict) and preview.get("sample_rows"):
-        return pd.DataFrame(preview["sample_rows"])
+        return cast(pd.DataFrame, pd.DataFrame(preview["sample_rows"]))
     return None
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -306,7 +306,9 @@ def _aggregate_timeseries_periods(
             raise ValueError(
                 f"Column '{date_col}' could not be parsed as valid dates/timestamps."
             )
-        return pd.DataFrame(columns=["period", "actual_value", "record_count"])
+        return cast(
+            pd.DataFrame, pd.DataFrame(columns=["period", "actual_value", "record_count"])
+        )
 
     work = pd.DataFrame(
         {
@@ -314,12 +316,13 @@ def _aggregate_timeseries_periods(
             "value": numeric_vals[valid_mask],
         }
     )
-    return (
+    agg_df = (
         work.groupby("period", as_index=False)
         .agg(actual_value=("value", "sum"), record_count=("value", "count"))
         .sort_values("period")
         .reset_index(drop=True)
     )
+    return cast(pd.DataFrame, agg_df)
 
 
 def _compute_baseline_and_spread(values: pd.Series) -> Optional[Tuple[float, float]]:
@@ -485,21 +488,24 @@ def _build_anomalies_dataframe(
         )
 
     if not rows:
-        return pd.DataFrame(
-            columns=[
-                "anomaly_type",
-                "target",
-                "record_or_period",
-                "value",
-                "baseline_or_bounds",
-                "method",
-                "score",
-                "severity",
-                "reason",
-            ]
+        return cast(
+            pd.DataFrame,
+            pd.DataFrame(
+                columns=[
+                    "anomaly_type",
+                    "target",
+                    "record_or_period",
+                    "value",
+                    "baseline_or_bounds",
+                    "method",
+                    "score",
+                    "severity",
+                    "reason",
+                ]
+            ),
         )
 
-    return pd.DataFrame(rows)
+    return cast(pd.DataFrame, pd.DataFrame(rows))
 
 
 def run_anomaly_scan(
