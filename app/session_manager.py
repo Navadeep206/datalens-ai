@@ -229,17 +229,6 @@ def format_history_for_llm(
     return formatted
 
 
-def format_history_as_text(
-    messages: Sequence[Dict[str, Any]],
-    max_turns: int = DEFAULT_MAX_HISTORY_TURNS,
-) -> str:
-    """Render recent formatted history turns as a single readable text block."""
-    turns = format_history_for_llm(messages, max_turns=max_turns)
-    if not turns:
-        return "No prior conversation history."
-    return "\n\n".join(f"{t['role'].upper()}:\n{t['content']}" for t in turns)
-
-
 def _drop_all_duckdb_tables(con: duckdb.DuckDBPyConnection) -> None:
     """Drop all user tables in the active DuckDB connection."""
     tables = [row[0] for row in con.execute("SHOW TABLES").fetchall()]

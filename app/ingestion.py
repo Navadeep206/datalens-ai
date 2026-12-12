@@ -143,22 +143,29 @@ def _validate_csv_extension(filename: str) -> None:
         )
 
 
+def _validate_size_nonempty(size_bytes: int, max_bytes: int, filename: str) -> None:
+    """Validate that a CSV payload is non-empty and within `max_bytes`."""
+    if size_bytes == 0:
+        raise ValueError(f"CSV file '{filename}' is empty (0 bytes).")
+    if size_bytes > max_bytes:
+        max_mb = max_bytes / (1024 * 1024)
+        raise ValueError(
+            f"CSV file '{filename}' exceeds the maximum upload size of {max_mb:.0f} MB."
+        )
+
+
+def _read_path_bytes(path: Path, max_bytes: int, filename: str) -> bytes:
+    """Read and validate raw CSV bytes from a filesystem path."""
+    if not path.exists() or not path.is_file():
+        raise ValueError(f"CSV file not found: '{path}'.")
+    _validate_size_nonempty(path.stat().st_size, max_bytes, filename)
+    return path.read_bytes()
+
+
 def _read_raw_bytes(file_input: Any, max_bytes: int, filename: str) -> bytes:
     """Read raw bytes from a path or file-like object while enforcing max size."""
     if isinstance(file_input, (str, Path)):
-        path = Path(file_input)
-        if not path.exists() or not path.is_file():
-            raise ValueError(f"CSV file not found: '{path}'.")
-
-        file_size = path.stat().st_size
-        if file_size == 0:
-            raise ValueError(f"CSV file '{filename}' is empty (0 bytes).")
-        if file_size > max_bytes:
-            max_mb = max_bytes / (1024 * 1024)
-            raise ValueError(
-                f"CSV file '{filename}' exceeds the maximum upload size of {max_mb:.0f} MB."
-            )
-        return path.read_bytes()
+        return _read_path_bytes(Path(file_input), max_bytes, filename)
 
     if not hasattr(file_input, "read"):
         raise ValueError(
@@ -167,10 +174,7 @@ def _read_raw_bytes(file_input: Any, max_bytes: int, filename: str) -> bytes:
 
     declared_size = getattr(file_input, "size", None)
     if isinstance(declared_size, int) and declared_size > max_bytes:
-        max_mb = max_bytes / (1024 * 1024)
-        raise ValueError(
-            f"CSV file '{filename}' exceeds the maximum upload size of {max_mb:.0f} MB."
-        )
+        _validate_size_nonempty(declared_size, max_bytes, filename)
 
     if hasattr(file_input, "seekable") and file_input.seekable():
         file_input.seek(0)
@@ -183,14 +187,7 @@ def _read_raw_bytes(file_input: Any, max_bytes: int, filename: str) -> bytes:
     else:
         raise ValueError(f"Unable to read bytes from '{filename}'.")
 
-    if not raw_bytes:
-        raise ValueError(f"CSV file '{filename}' is empty (0 bytes).")
-    if len(raw_bytes) > max_bytes:
-        max_mb = max_bytes / (1024 * 1024)
-        raise ValueError(
-            f"CSV file '{filename}' exceeds the maximum upload size of {max_mb:.0f} MB."
-        )
-
+    _validate_size_nonempty(len(raw_bytes), max_bytes, filename)
     return raw_bytes
 
 

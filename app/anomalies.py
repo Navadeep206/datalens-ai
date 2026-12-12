@@ -131,17 +131,58 @@ def _format_magnitude_phrase(value: float, reference: float) -> str:
     return f"is {abs(diff):,.2f} {direction} typical ({reference:,.2f})"
 
 
+def _extract_clean_numeric_series(
+    df: pd.DataFrame, col: str
+) -> Optional[Tuple[pd.Series, pd.Series, pd.Series]]:
+    """Coerce `col` to numeric and return `(series, finite_mask, clean)` if `>= 4` valid rows."""
+    series = pd.to_numeric(df[col], errors="coerce")
+    finite_mask = np.isfinite(series)
+    clean = series[finite_mask]
+    if len(clean) < 4:
+        return None
+    return series, finite_mask, clean
+
+
+def _build_numeric_anomaly(
+    *,
+    row: pd.Series,
+    idx: Any,
+    col: str,
+    val: float,
+    method: str,
+    score: float,
+    severity: str,
+    reference_value: float,
+    lower_bound: float,
+    upper_bound: float,
+    reason: str,
+) -> NumericAnomaly:
+    """Construct a normalized `NumericAnomaly` instance with row context."""
+    return NumericAnomaly(
+        row_index=int(idx) if isinstance(idx, (int, np.integer)) else str(idx),
+        column=col,
+        value=round(val, 4),
+        method=method,
+        score=round(score, 4),
+        severity=severity,
+        reference_value=round(reference_value, 4),
+        lower_bound=round(lower_bound, 4),
+        upper_bound=round(upper_bound, 4),
+        context=_extract_row_context(row, col),
+        reason=reason,
+    )
+
+
 def _detect_column_iqr_outliers(
     df: pd.DataFrame,
     col: str,
     iqr_multiplier: float,
 ) -> List[NumericAnomaly]:
     """Detect IQR fence outliers for a single numeric column."""
-    series = pd.to_numeric(df[col], errors="coerce")
-    finite_mask = np.isfinite(series)
-    clean = series[finite_mask]
-    if len(clean) < 4:
+    extracted = _extract_clean_numeric_series(df, col)
+    if extracted is None:
         return []
+    series, finite_mask, clean = extracted
 
     q1 = float(clean.quantile(0.25))
     q3 = float(clean.quantile(0.75))
@@ -171,17 +212,17 @@ def _detect_column_iqr_outliers(
             f"(median {median:,.2f}, IQR {iqr:,.2f})."
         )
         findings.append(
-            NumericAnomaly(
-                row_index=int(idx) if isinstance(idx, (int, np.integer)) else str(idx),
-                column=col,
-                value=round(val, 4),
+            _build_numeric_anomaly(
+                row=df.loc[idx],
+                idx=idx,
+                col=col,
+                val=val,
                 method="iqr",
-                score=round(float(distance_iqr), 4),
+                score=float(distance_iqr),
                 severity=severity,
-                reference_value=round(median, 4),
-                lower_bound=round(lower_fence, 4),
-                upper_bound=round(upper_fence, 4),
-                context=_extract_row_context(df.loc[idx], col),
+                reference_value=median,
+                lower_bound=lower_fence,
+                upper_bound=upper_fence,
                 reason=reason,
             )
         )
@@ -194,11 +235,10 @@ def _detect_column_zscore_outliers(
     z_threshold: float,
 ) -> List[NumericAnomaly]:
     """Detect z-score outliers for a single numeric column."""
-    series = pd.to_numeric(df[col], errors="coerce")
-    finite_mask = np.isfinite(series)
-    clean = series[finite_mask]
-    if len(clean) < 4:
+    extracted = _extract_clean_numeric_series(df, col)
+    if extracted is None:
         return []
+    series, finite_mask, clean = extracted
 
     mean = float(clean.mean())
     std = float(clean.std(ddof=0))
@@ -225,17 +265,17 @@ def _detect_column_zscore_outliers(
             f"(mean {mean:,.2f}, median {median:,.2f}, std {std:,.2f})."
         )
         findings.append(
-            NumericAnomaly(
-                row_index=int(idx) if isinstance(idx, (int, np.integer)) else str(idx),
-                column=col,
-                value=round(val, 4),
+            _build_numeric_anomaly(
+                row=df.loc[idx],
+                idx=idx,
+                col=col,
+                val=val,
                 method="zscore",
-                score=round(abs(z_val), 4),
+                score=abs(z_val),
                 severity=severity,
-                reference_value=round(mean, 4),
-                lower_bound=round(lower_bound, 4),
-                upper_bound=round(upper_bound, 4),
-                context=_extract_row_context(df.loc[idx], col),
+                reference_value=mean,
+                lower_bound=lower_bound,
+                upper_bound=upper_bound,
                 reason=reason,
             )
         )

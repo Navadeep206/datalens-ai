@@ -122,52 +122,10 @@ def _render_api_key_controls(active_settings: Settings) -> Optional[str]:
     return api_key_override or None
 
 
-def _render_dataset_controls(
-    state: MutableMapping[str, Any], active_settings: Settings
+def _render_loaded_tables_summary(
+    catalog: DataCatalog, state: MutableMapping[str, Any]
 ) -> None:
-    """Render CSV upload, sample data loader, and loaded table cards."""
-    st.markdown("**Data Sources**")
-    uploaded_files = st.file_uploader(
-        "Upload CSV files",
-        type=["csv"],
-        accept_multiple_files=True,
-        label_visibility="collapsed",
-        help=f"Upload one or more CSV files (up to {active_settings.max_upload_mb} MB each).",
-    )
-
-    if uploaded_files:
-        upload_sig = tuple((f.name, getattr(f, "size", None)) for f in uploaded_files)
-        if state.get("_last_upload_sig") != upload_sig:
-            batch = load_datasets_into_session(uploaded_files, state=state)
-            state["_last_upload_sig"] = upload_sig
-            state["_last_batch_errors"] = batch.errors
-            state["_last_batch_warnings"] = batch.warnings
-    else:
-        state.pop("_last_upload_sig", None)
-
-    sample_paths = get_sample_data_paths(active_settings.data_dir)
-    if sample_paths:
-        if st.button(
-            "Load Sample Data",
-            width="stretch",
-            type="secondary" if state["catalog"].tables else "primary",
-            help="Load sales_data.csv & regional_targets.csv",
-        ):
-            batch = load_datasets_into_session(sample_paths, state=state)
-            state["_last_batch_errors"] = batch.errors
-            state["_last_batch_warnings"] = batch.warnings
-            st.rerun()
-
-    for fname, err_msg in (state.get("_last_batch_errors") or {}).items():
-        st.error(f"**{fname}**: {err_msg}")
-    for warn_msg in state.get("_last_batch_warnings") or []:
-        st.warning(warn_msg)
-
-    catalog: DataCatalog = state["catalog"]
-    if not catalog.tables:
-        st.caption("No CSV datasets loaded yet.")
-        return
-
+    """Render loaded table health cards, join keys, and target table scope selector."""
     st.markdown(f"**Loaded Tables ({catalog.table_count})**")
     for entry in catalog.tables:
         total_missing = sum(c.missing_count for c in entry.quality.columns.values())
@@ -212,11 +170,59 @@ def _render_dataset_controls(
         selected_table = table_names[0]
         state["_selected_table"] = selected_table
 
-    if selected_table is not None:
-        if st.button(f"Remove `{selected_table}`", width="stretch", key="remove_selected_table_btn"):
-            remove_dataset_from_session(selected_table, state=state)
-            state.pop("_selected_table", None)
-            st.rerun()
+    if selected_table is not None and st.button(
+        f"Remove `{selected_table}`", width="stretch", key="remove_selected_table_btn"
+    ):
+        remove_dataset_from_session(selected_table, state=state)
+        state.pop("_selected_table", None)
+        st.rerun()
+
+
+def _render_dataset_controls(
+    state: MutableMapping[str, Any], active_settings: Settings
+) -> None:
+    """Render CSV upload, sample data loader, and loaded table cards."""
+    st.markdown("**Data Sources**")
+    uploaded_files = st.file_uploader(
+        "Upload CSV files",
+        type=["csv"],
+        accept_multiple_files=True,
+        label_visibility="collapsed",
+        help=f"Upload one or more CSV files (up to {active_settings.max_upload_mb} MB each).",
+    )
+
+    if uploaded_files:
+        upload_sig = tuple((f.name, getattr(f, "size", None)) for f in uploaded_files)
+        if state.get("_last_upload_sig") != upload_sig:
+            batch = load_datasets_into_session(uploaded_files, state=state)
+            state["_last_upload_sig"] = upload_sig
+            state["_last_batch_errors"] = batch.errors
+            state["_last_batch_warnings"] = batch.warnings
+    else:
+        state.pop("_last_upload_sig", None)
+
+    sample_paths = get_sample_data_paths(active_settings.data_dir)
+    if sample_paths and st.button(
+        "Load Sample Data",
+        width="stretch",
+        type="secondary" if state["catalog"].tables else "primary",
+        help="Load sales_data.csv & regional_targets.csv",
+    ):
+        batch = load_datasets_into_session(sample_paths, state=state)
+        state["_last_batch_errors"] = batch.errors
+        state["_last_batch_warnings"] = batch.warnings
+        st.rerun()
+
+    for fname, err_msg in (state.get("_last_batch_errors") or {}).items():
+        st.error(f"**{fname}**: {err_msg}")
+    for warn_msg in state.get("_last_batch_warnings") or []:
+        st.warning(warn_msg)
+
+    catalog: DataCatalog = state["catalog"]
+    if not catalog.tables:
+        st.caption("No CSV datasets loaded yet.")
+        return
+    _render_loaded_tables_summary(catalog, state)
 
 
 def _get_selected_table(state: MutableMapping[str, Any]) -> Optional[str]:
@@ -368,6 +374,46 @@ def _render_anomaly_section(anomalies: Dict[str, Any], turn_idx: int) -> None:
                 st.markdown(f"- {reason}")
 
 
+def _render_single_detail_tab(
+    kind: str, turn: Dict[str, Any], turn_idx: int, result_df: Optional[pd.DataFrame]
+) -> None:
+    """Render the contents of one assistant detail tab."""
+    if kind == "table" and result_df is not None:
+        st.dataframe(result_df, width="stretch", hide_index=True)
+        st.download_button(
+            "Download Result CSV",
+            data=dataframe_to_safe_csv_bytes(result_df),
+            file_name=f"datalens_result_{turn_idx}.csv",
+            mime="text/csv",
+            key=f"download_csv_{turn_idx}",
+        )
+    elif kind == "sql":
+        st.code(format_sql_for_display(str(turn["sql"])), language="sql", wrap_lines=True)
+    elif kind == "pandas_code":
+        st.code(str(turn["pandas_code"]), language="python", wrap_lines=True)
+    elif kind == "reasoning":
+        st.markdown(str(turn["reasoning"]))
+
+
+def _render_turn_detail_tabs(
+    turn: Dict[str, Any], turn_idx: int, result_df: Optional[pd.DataFrame]
+) -> None:
+    """Render tabbed Data/SQL/Pandas/Reasoning views for one assistant turn."""
+    tab_specs: List[Tuple[str, str]] = []
+    if result_df is not None and not result_df.empty:
+        tab_specs.append(("table", f"Data ({len(result_df):,} rows)"))
+    for key, label in (("sql", "SQL"), ("pandas_code", "Pandas"), ("reasoning", "Reasoning")):
+        if turn.get(key):
+            tab_specs.append((key, label))
+    if not tab_specs:
+        return
+
+    tabs = st.tabs([label for _, label in tab_specs])
+    for tab, (kind, _) in zip(tabs, tab_specs):
+        with tab:
+            _render_single_detail_tab(kind, turn, turn_idx, result_df)
+
+
 def _render_assistant_turn(
     turn: Dict[str, Any],
     turn_idx: int,
@@ -398,41 +444,7 @@ def _render_assistant_turn(
     if isinstance(anomalies, dict):
         _render_anomaly_section(anomalies, turn_idx)
 
-    has_sql = bool(turn.get("sql"))
-    has_pandas = bool(turn.get("pandas_code"))
-    has_reasoning = bool(turn.get("reasoning"))
-
-    tab_specs: List[Tuple[str, str]] = []
-    if result_df is not None and not result_df.empty:
-        tab_specs.append(("table", f"Data ({len(result_df):,} rows)"))
-    if has_sql:
-        tab_specs.append(("sql", "SQL"))
-    if has_pandas:
-        tab_specs.append(("pandas", "Pandas"))
-    if has_reasoning:
-        tab_specs.append(("reasoning", "Reasoning"))
-
-    if not tab_specs:
-        return
-
-    tabs = st.tabs([label for _, label in tab_specs])
-    for tab, (kind, _) in zip(tabs, tab_specs):
-        with tab:
-            if kind == "table" and result_df is not None:
-                st.dataframe(result_df, width="stretch", hide_index=True)
-                st.download_button(
-                    "Download Result CSV",
-                    data=dataframe_to_safe_csv_bytes(result_df),
-                    file_name=f"datalens_result_{turn_idx}.csv",
-                    mime="text/csv",
-                    key=f"download_csv_{turn_idx}",
-                )
-            elif kind == "sql":
-                st.code(format_sql_for_display(str(turn["sql"])), language="sql", wrap_lines=True)
-            elif kind == "pandas":
-                st.code(str(turn["pandas_code"]), language="python", wrap_lines=True)
-            elif kind == "reasoning":
-                st.markdown(str(turn["reasoning"]))
+    _render_turn_detail_tabs(turn, turn_idx, result_df)
 
 
 def _render_data_explorer_tab(state: MutableMapping[str, Any]) -> None:
@@ -591,33 +603,34 @@ def main() -> None:
             with st.chat_message("user"):
                 st.markdown(active_prompt)
 
-            with st.chat_message("assistant"):
-                with st.status("Planning & verifying query with Gemini + DuckDB...", expanded=True) as status:
-                    try:
-                        analyst = LLMAnalyst(
-                            api_key=api_key_override or active_settings.gemini_api_key,
-                            model=active_settings.llm_model,
-                        )
-                        run_conversational_turn(
-                            active_prompt,
-                            analyst=analyst,
-                            state=state,
-                            target_table=selected_table,
-                        )
-                        status.update(label="Analysis complete", state="complete", expanded=False)
-                    except (ValueError, RuntimeError) as exc:
-                        status.update(
-                            label="Analysis paused — action or retry needed",
-                            state="error",
-                            expanded=False,
-                        )
-                        st.error(str(exc))
-                        return
-                    except Exception:
-                        logger.exception("Analysis request failed")
-                        status.update(label="Analysis failed", state="error", expanded=False)
-                        st.error("Analysis failed. Check the app logs or try rephrasing your question.")
-                        return
+            with st.chat_message("assistant"), st.status(
+                "Planning & verifying query with Gemini + DuckDB...", expanded=True
+            ) as status:
+                try:
+                    analyst = LLMAnalyst(
+                        api_key=api_key_override or active_settings.gemini_api_key,
+                        model=active_settings.llm_model,
+                    )
+                    run_conversational_turn(
+                        active_prompt,
+                        analyst=analyst,
+                        state=state,
+                        target_table=selected_table,
+                    )
+                    status.update(label="Analysis complete", state="complete", expanded=False)
+                except (ValueError, RuntimeError) as exc:
+                    status.update(
+                        label="Analysis paused — action or retry needed",
+                        state="error",
+                        expanded=False,
+                    )
+                    st.error(str(exc))
+                    return
+                except Exception:
+                    logger.exception("Analysis request failed")
+                    status.update(label="Analysis failed", state="error", expanded=False)
+                    st.error("Analysis failed. Check the app logs or try rephrasing your question.")
+                    return
 
         st.rerun()
 

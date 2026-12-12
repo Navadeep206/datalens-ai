@@ -69,6 +69,21 @@ def quote_ident(identifier: str) -> str:
     return '"' + str(identifier).replace('"', '""') + '"'
 
 
+def advance_sql_quoted(sql: str, start_idx: int) -> int:
+    """Advance past a single- or double-quoted SQL literal/identifier."""
+    quote = sql[start_idx]
+    idx = start_idx + 1
+    length = len(sql)
+    while idx < length:
+        if sql[idx] == quote and idx + 1 < length and sql[idx + 1] == quote:
+            idx += 2
+            continue
+        if sql[idx] == quote:
+            return idx + 1
+        idx += 1
+    return idx
+
+
 def format_sql_for_display(sql: str) -> str:
     """Format single-line SQL queries onto readable clause lines without altering literals."""
     cleaned = sql.strip()
@@ -91,30 +106,17 @@ def format_sql_for_display(sql: str) -> str:
         ch = cleaned[idx]
         if ch in ("'", '"'):
             _flush_plain(idx)
-            quote = ch
-            lit_start = idx
-            idx += 1
-            while idx < length:
-                if cleaned[idx] == quote and idx + 1 < length and cleaned[idx + 1] == quote:
-                    idx += 2
-                    continue
-                if cleaned[idx] == quote:
-                    idx += 1
-                    break
-                idx += 1
-            out.append(cleaned[lit_start:idx])
-            chunk_start = idx
+            lit_end = advance_sql_quoted(cleaned, idx)
+            out.append(cleaned[idx:lit_end])
+            idx = chunk_start = lit_end
             continue
-        if ch == "(":
-            _flush_plain(idx + 1)
-            paren_depth += 1
-            idx += 1
-            chunk_start = idx
-            continue
-        if ch == ")":
-            _flush_plain(idx)
-            paren_depth = max(0, paren_depth - 1)
-            out.append(")")
+        if ch in ("(", ")"):
+            _flush_plain(idx + 1 if ch == "(" else idx)
+            if ch == ")":
+                out.append(")")
+                paren_depth = max(0, paren_depth - 1)
+            else:
+                paren_depth += 1
             idx += 1
             chunk_start = idx
             continue

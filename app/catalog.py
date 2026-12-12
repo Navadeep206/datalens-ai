@@ -33,7 +33,6 @@ NUMERIC_TYPE_PREFIXES: Tuple[str, ...] = (
 DATE_TYPE_PREFIXES: Tuple[str, ...] = ("DATE", "TIMESTAMP")
 PURE_NUMBER_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 YEAR_MONTH_RE = re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])$")
-_quote_ident = quote_ident
 
 
 @dataclass(frozen=True)
@@ -178,7 +177,7 @@ def _are_types_join_compatible(dtypes: Sequence[str]) -> bool:
 
 def _assert_table_exists(con: duckdb.DuckDBPyConnection, table_name: str) -> List[Tuple[str, str]]:
     """Verify table exists in DuckDB and return list of `(column_name, dtype)` tuples."""
-    quoted_table = _quote_ident(table_name)
+    quoted_table = quote_ident(table_name)
     try:
         rows = con.execute(f"DESCRIBE {quoted_table}").fetchall()
     except duckdb.Error as exc:
@@ -200,8 +199,8 @@ def _infer_varchar_date_range(
     con: duckdb.DuckDBPyConnection, table_name: str, col_name: str
 ) -> Optional[DateRangeStats]:
     """Detect and compute min/max bounds for parseable date/timestamp VARCHAR columns."""
-    quoted_table = _quote_ident(table_name)
-    quoted_col = _quote_ident(col_name)
+    quoted_table = quote_ident(table_name)
+    quoted_col = quote_ident(col_name)
     sample_rows = con.execute(
         f"SELECT DISTINCT CAST({quoted_col} AS VARCHAR) AS val "
         f"FROM {quoted_table} "
@@ -250,8 +249,8 @@ def _compute_date_range(
     """Compute min/max date bounds for native temporal columns or parseable string dates."""
     if _is_temporal_dtype(dtype):
         row = con.execute(
-            f"SELECT MIN({_quote_ident(col_name)}), MAX({_quote_ident(col_name)}) "
-            f"FROM {_quote_ident(table_name)}"
+            f"SELECT MIN({quote_ident(col_name)}), MAX({quote_ident(col_name)}) "
+            f"FROM {quote_ident(table_name)}"
         ).fetchone()
         if row is None or row[0] is None or row[1] is None:
             return None
@@ -270,10 +269,10 @@ def _compute_numeric_stats(
     con: duckdb.DuckDBPyConnection, table_name: str, col_name: str
 ) -> Optional[NumericStats]:
     """Compute min, max, and mean for a numeric DuckDB column."""
-    quoted_col = _quote_ident(col_name)
+    quoted_col = quote_ident(col_name)
     row = con.execute(
         f"SELECT MIN({quoted_col})::DOUBLE, MAX({quoted_col})::DOUBLE, AVG({quoted_col})::DOUBLE "
-        f"FROM {_quote_ident(table_name)}"
+        f"FROM {quote_ident(table_name)}"
     ).fetchone()
     if row is None or row[0] is None or row[1] is None or row[2] is None:
         return None
@@ -296,7 +295,7 @@ def compute_data_quality(
     """
     table_name = dataset.table_name if hasattr(dataset, "table_name") else str(dataset)
     schema = _assert_table_exists(con, table_name)
-    quoted_table = _quote_ident(table_name)
+    quoted_table = quote_ident(table_name)
 
     count_row = con.execute(f"SELECT COUNT(*) FROM {quoted_table}").fetchone()
     row_count = int(count_row[0]) if count_row is not None else 0
@@ -313,7 +312,7 @@ def compute_data_quality(
 
     columns_quality: Dict[str, ColumnQuality] = {}
     for col_name, dtype in schema:
-        quoted_col = _quote_ident(col_name)
+        quoted_col = quote_ident(col_name)
         col_stats = con.execute(
             f"SELECT COUNT({quoted_col}), COUNT(DISTINCT {quoted_col}) FROM {quoted_table}"
         ).fetchone()
@@ -405,6 +404,55 @@ def _find_temporal_join_hints(entries: Sequence[TableCatalogEntry]) -> List[str]
     return hints
 
 
+def _format_table_quality_lines(entry: TableCatalogEntry) -> List[str]:
+    """Format one loaded table's schema, stats, and sample rows for LLM prompts."""
+    q = entry.quality
+    lines = [
+        f"\nTable `{entry.table_name}` (file: {entry.filename}, "
+        f"rows: {q.row_count}, cols: {q.column_count}, "
+        f"duplicate_rows: {q.duplicate_row_count})"
+    ]
+    for col_name, col_q in q.columns.items():
+        missing_str = (
+            f"missing={col_q.missing_count} ({col_q.missing_pct}%)"
+            if col_q.missing_count > 0
+            else "missing=0"
+        )
+        parts = [f"{col_q.dtype}", f"distinct={col_q.distinct_count}", missing_str]
+        if col_q.numeric_stats is not None:
+            ns = col_q.numeric_stats
+            parts.append(f"range=[{ns.min}, {ns.max}], mean={ns.mean}")
+        elif col_q.date_range is not None:
+            dr = col_q.date_range
+            parts.append(f"date_range=[{dr.min} .. {dr.max}]")
+        lines.append(f"  - {col_name}: {', '.join(parts)}")
+
+    if entry.sample_rows:
+        sample_preview = json.dumps(entry.sample_rows[:2], default=str)
+        lines.append(f"  Sample rows: {sample_preview}")
+    return lines
+
+
+def _format_join_keys_lines(
+    table_count: int,
+    join_keys: Sequence[JoinCandidate],
+    temporal_join_hints: Sequence[str],
+) -> List[str]:
+    """Format cross-table join keys and temporal join hints."""
+    if table_count == 1:
+        return ["\nJOIN KEYS: Single-table mode (no cross-table joins available)."]
+    if not join_keys and not temporal_join_hints:
+        return ["\nPOTENTIAL JOIN KEYS: No matching column names detected across tables."]
+
+    lines = ["\nPOTENTIAL JOIN KEYS:"]
+    for jk in join_keys:
+        compat = "compatible" if jk.type_compatible else "type_mismatch"
+        lines.append(f"  - `{jk.column_name}` across {', '.join(jk.tables)} ({compat})")
+    for hint in temporal_join_hints:
+        lines.append(f"  - Temporal expression: {hint}")
+    return lines
+
+
 def format_catalog_for_llm(
     entries: Sequence[TableCatalogEntry],
     join_keys: Sequence[JoinCandidate],
@@ -416,46 +464,8 @@ def format_catalog_for_llm(
 
     lines: List[str] = ["LOADED TABLES & DATA QUALITY:"]
     for entry in entries:
-        q = entry.quality
-        lines.append(
-            f"\nTable `{entry.table_name}` (file: {entry.filename}, "
-            f"rows: {q.row_count}, cols: {q.column_count}, "
-            f"duplicate_rows: {q.duplicate_row_count})"
-        )
-        for col_name, col_q in q.columns.items():
-            parts = [f"{col_q.dtype}", f"distinct={col_q.distinct_count}"]
-            if col_q.missing_count > 0:
-                parts.append(f"missing={col_q.missing_count} ({col_q.missing_pct}%)")
-            else:
-                parts.append("missing=0")
-
-            if col_q.numeric_stats is not None:
-                ns = col_q.numeric_stats
-                parts.append(f"range=[{ns.min}, {ns.max}], mean={ns.mean}")
-            elif col_q.date_range is not None:
-                dr = col_q.date_range
-                parts.append(f"date_range=[{dr.min} .. {dr.max}]")
-
-            lines.append(f"  - {col_name}: {', '.join(parts)}")
-
-        if entry.sample_rows:
-            sample_preview = json.dumps(entry.sample_rows[:2], default=str)
-            lines.append(f"  Sample rows: {sample_preview}")
-
-    if len(entries) == 1:
-        lines.append("\nJOIN KEYS: Single-table mode (no cross-table joins available).")
-    elif join_keys or temporal_join_hints:
-        lines.append("\nPOTENTIAL JOIN KEYS:")
-        for jk in join_keys:
-            compat = "compatible" if jk.type_compatible else "type_mismatch"
-            lines.append(
-                f"  - `{jk.column_name}` across {', '.join(jk.tables)} ({compat})"
-            )
-        for hint in temporal_join_hints:
-            lines.append(f"  - Temporal expression: {hint}")
-    else:
-        lines.append("\nPOTENTIAL JOIN KEYS: No matching column names detected across tables.")
-
+        lines.extend(_format_table_quality_lines(entry))
+    lines.extend(_format_join_keys_lines(len(entries), join_keys, temporal_join_hints))
     return "\n".join(lines)
 
 
@@ -475,7 +485,7 @@ def _resolve_entry_metadata(
     table_name = str(item)
     schema = _assert_table_exists(con, table_name)
     columns = {col: dtype for col, dtype in schema}
-    sample_df = con.execute(f"SELECT * FROM {_quote_ident(table_name)} LIMIT 3").df()
+    sample_df = con.execute(f"SELECT * FROM {quote_ident(table_name)} LIMIT 3").df()
     sample_rows = df_to_clean_records(sample_df, max_rows=3)
     return table_name, f"{table_name}.csv", columns, sample_rows
 

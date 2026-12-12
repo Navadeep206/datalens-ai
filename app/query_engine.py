@@ -19,6 +19,7 @@ import pandas as pd
 from pandas.util import hash_pandas_object
 
 from app.config import settings
+from app.utils import advance_sql_quoted
 
 MAX_CACHE_ENTRIES = 128
 
@@ -245,13 +246,6 @@ def _connection_cache_id(con: duckdb.DuckDBPyConnection) -> str:
         return cache_id
 
 
-def clear_query_cache() -> None:
-    """Clear all cached SQL and Pandas query results."""
-    with _CACHE_LOCK:
-        _SQL_CACHE.clear()
-        _PANDAS_CACHE.clear()
-
-
 def _cache_put(cache: "OrderedDict[str, Any]", key: str, value: Any) -> None:
     """Insert an entry into a thread-safe bounded LRU OrderedDict cache."""
     with _CACHE_LOCK:
@@ -260,6 +254,22 @@ def _cache_put(cache: "OrderedDict[str, Any]", key: str, value: Any) -> None:
         cache[key] = value
         while len(cache) > MAX_CACHE_ENTRIES:
             cache.popitem(last=False)
+
+
+def _consume_sql_comment(sql: str, idx: int, *, include_newline: bool) -> Optional[int]:
+    """Return index past a `--` or `/* ... */` comment starting at `idx`, or None."""
+    length = len(sql)
+    if sql.startswith("--", idx):
+        newline = sql.find("\n", idx + 2)
+        if newline == -1:
+            return length
+        return newline + 1 if include_newline else newline
+    if sql.startswith("/*", idx):
+        end_block = sql.find("*/", idx + 2)
+        if end_block == -1:
+            raise ValueError("Unterminated SQL block comment '/*'.")
+        return end_block + 2
+    return None
 
 
 def _strip_leading_sql_comments(sql: str) -> str:
@@ -271,34 +281,13 @@ def _strip_leading_sql_comments(sql: str) -> str:
         if sql[idx].isspace():
             idx += 1
             continue
-        if sql.startswith("--", idx):
-            newline = sql.find("\n", idx + 2)
-            idx = length if newline == -1 else newline + 1
-            continue
-        if sql.startswith("/*", idx):
-            end_block = sql.find("*/", idx + 2)
-            if end_block == -1:
-                raise ValueError("Unterminated SQL block comment '/*'.")
-            idx = end_block + 2
+        next_idx = _consume_sql_comment(sql, idx, include_newline=True)
+        if next_idx is not None:
+            idx = next_idx
             continue
         break
 
     return sql[idx:]
-
-
-def _consume_quoted_sql_token(sql: str, start_idx: int) -> int:
-    """Advance past a single- or double-quoted SQL literal/identifier."""
-    quote = sql[start_idx]
-    idx = start_idx + 1
-    length = len(sql)
-    while idx < length:
-        if sql[idx] == quote and idx + 1 < length and sql[idx + 1] == quote:
-            idx += 2
-            continue
-        if sql[idx] == quote:
-            return idx + 1
-        idx += 1
-    return idx
 
 
 def _mask_sql_literals_and_comments(sql: str) -> str:
@@ -308,21 +297,14 @@ def _mask_sql_literals_and_comments(sql: str) -> str:
     length = len(sql)
 
     while idx < length:
+        next_idx = _consume_sql_comment(sql, idx, include_newline=False)
+        if next_idx is not None:
+            out.append(" ")
+            idx = next_idx
+            continue
         ch = sql[idx]
-        if sql.startswith("--", idx):
-            newline = sql.find("\n", idx + 2)
-            out.append(" ")
-            idx = length if newline == -1 else newline
-            continue
-        if sql.startswith("/*", idx):
-            end_block = sql.find("*/", idx + 2)
-            if end_block == -1:
-                raise ValueError("Unterminated SQL block comment '/*'.")
-            out.append(" ")
-            idx = end_block + 2
-            continue
         if ch in ("'", '"'):
-            idx = _consume_quoted_sql_token(sql, idx)
+            idx = advance_sql_quoted(sql, idx)
             out.append(" '' " if ch == "'" else ' "" ')
             continue
 
@@ -399,7 +381,7 @@ def _normalize_sql_for_cache(sql: str, max_rows: int) -> str:
     while idx < length:
         ch = sql[idx]
         if ch in ("'", '"'):
-            end_idx = _consume_quoted_sql_token(sql, idx)
+            end_idx = advance_sql_quoted(sql, idx)
             tokens.append(sql[idx:end_idx])
             idx = end_idx
         elif ch.isspace():

@@ -20,6 +20,57 @@ from app.session_manager import append_assistant_turn, append_user_turn
 from app.utils import format_sql_for_display
 
 
+def _append_dataset_section_markdown(
+    lines: List[str], catalog: Optional[DataCatalog]
+) -> None:
+    """Append loaded dataset inventory and join-key summary lines."""
+    if catalog is None or not catalog.tables:
+        lines.append("_No datasets loaded._")
+        return
+
+    for entry in catalog.tables:
+        total_missing = sum(c.missing_count for c in entry.quality.columns.values())
+        lines.append(
+            f"- **`{entry.table_name}`** (`{entry.filename}`): "
+            f"{entry.row_count} rows, {entry.column_count} columns, "
+            f"{total_missing} missing cells, {entry.quality.duplicate_row_count} duplicate rows"
+        )
+    if catalog.join_keys:
+        join_names = ", ".join(f"`{jk.column_name}`" for jk in catalog.join_keys)
+        lines.append(f"- **Detected Join Keys:** {join_names}")
+
+
+def _append_assistant_turn_markdown(lines: List[str], turn: Dict[str, Any]) -> None:
+    """Append one assistant turn's answer, insights, code, reasoning, and anomalies."""
+    content = str(turn.get("content", "")).strip()
+    lines.extend([f"**Answer:** {content}", ""])
+
+    insights = turn.get("insights") or []
+    if insights:
+        lines.append("**Key Insights:**")
+        lines.extend(f"- {item}" for item in insights)
+        lines.append("")
+
+    if turn.get("sql"):
+        lines.extend(
+            ["**SQL Query:**", "```sql", format_sql_for_display(str(turn["sql"])), "```", ""]
+        )
+    if turn.get("pandas_code"):
+        lines.extend(["**Pandas Snippet:**", "```python", str(turn["pandas_code"]), "```", ""])
+    if turn.get("reasoning"):
+        lines.extend([f"**Reasoning & Assumptions:** {turn['reasoning']}", ""])
+
+    anomalies = turn.get("anomalies")
+    if isinstance(anomalies, dict):
+        summary = anomalies.get("summary") or {}
+        lines.append(
+            f"**Anomaly Scan:** {summary.get('total_anomalies', 0)} finding(s) "
+            f"(high severity: {summary.get('high_severity_count', 0)})"
+        )
+        lines.extend(f"- {reason}" for reason in anomalies.get("explanations") or [])
+        lines.append("")
+
+
 def build_session_markdown_report(
     messages: Sequence[Dict[str, Any]],
     catalog: Optional[DataCatalog],
@@ -34,20 +85,7 @@ def build_session_markdown_report(
         "## Loaded Datasets",
         "",
     ]
-
-    if catalog is None or not catalog.tables:
-        lines.append("_No datasets loaded._")
-    else:
-        for entry in catalog.tables:
-            total_missing = sum(c.missing_count for c in entry.quality.columns.values())
-            lines.append(
-                f"- **`{entry.table_name}`** (`{entry.filename}`): "
-                f"{entry.row_count} rows, {entry.column_count} columns, "
-                f"{total_missing} missing cells, {entry.quality.duplicate_row_count} duplicate rows"
-            )
-        if catalog.join_keys:
-            join_names = ", ".join(f"`{jk.column_name}`" for jk in catalog.join_keys)
-            lines.append(f"- **Detected Join Keys:** {join_names}")
+    _append_dataset_section_markdown(lines, catalog)
 
     lines.extend(["", "## Conversation & Analysis", ""])
     if not messages:
@@ -57,44 +95,11 @@ def build_session_markdown_report(
     turn_num = 0
     for turn in messages:
         role = str(turn.get("role", "user")).lower()
-        content = str(turn.get("content", "")).strip()
         if role == "user":
             turn_num += 1
-            lines.append(f"### Q{turn_num}: {content}")
-            lines.append("")
-            continue
-
-        lines.append(f"**Answer:** {content}")
-        lines.append("")
-
-        insights = turn.get("insights") or []
-        if insights:
-            lines.append("**Key Insights:**")
-            for item in insights:
-                lines.append(f"- {item}")
-            lines.append("")
-
-        if turn.get("sql"):
-            lines.extend(
-                ["**SQL Query:**", "```sql", format_sql_for_display(str(turn["sql"])), "```", ""]
-            )
-
-        if turn.get("pandas_code"):
-            lines.extend(["**Pandas Snippet:**", "```python", str(turn["pandas_code"]), "```", ""])
-
-        if turn.get("reasoning"):
-            lines.extend([f"**Reasoning & Assumptions:** {turn['reasoning']}", ""])
-
-        anomalies = turn.get("anomalies")
-        if isinstance(anomalies, dict):
-            summary = anomalies.get("summary") or {}
-            lines.append(
-                f"**Anomaly Scan:** {summary.get('total_anomalies', 0)} finding(s) "
-                f"(high severity: {summary.get('high_severity_count', 0)})"
-            )
-            for reason in anomalies.get("explanations") or []:
-                lines.append(f"- {reason}")
-            lines.append("")
+            lines.extend([f"### Q{turn_num}: {str(turn.get('content', '')).strip()}", ""])
+        else:
+            _append_assistant_turn_markdown(lines, turn)
 
     return "\n".join(lines)
 

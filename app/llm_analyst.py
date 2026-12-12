@@ -412,23 +412,63 @@ class LLMAnalyst:
         self._completion_fn = completion_fn
         self.max_sql_retries = max(0, max_sql_retries)
 
+    def _get_client(self) -> genai.Client:
+        """Return or lazily initialize the configured Gemini API client."""
+        if self._client is None:
+            if not self.api_key:
+                raise ValueError(
+                    "GEMINI_API_KEY is not configured. Set it in `.env` or pass `api_key`."
+                )
+            self._client = genai.Client(
+                api_key=self.api_key,
+                http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+            )
+        return self._client
+
+    def _call_model_with_retries(
+        self,
+        client: genai.Client,
+        model_name: str,
+        user_contents: str,
+        config: types.GenerateContentConfig,
+        delays: Sequence[float],
+    ) -> Tuple[Optional[str], Optional[genai_errors.APIError]]:
+        """Invoke a Gemini model with backoff on transient status codes."""
+        last_exc: Optional[genai_errors.APIError] = None
+        for attempt in range(len(delays) + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=user_contents,
+                    config=config,
+                )
+                content = getattr(response, "text", None)
+                if not isinstance(content, str) or not content:
+                    raise RuntimeError("Gemini returned an empty completion.")
+                return content, None
+            except genai_errors.APIError as exc:
+                last_exc = exc
+                if exc.code not in TRANSIENT_GEMINI_STATUS_CODES:
+                    detail = exc.message or str(exc)
+                    raise RuntimeError(f"Gemini API error ({exc.code}): {detail}") from exc
+                if attempt < len(delays):
+                    delay = delays[attempt]
+                    logger.warning(
+                        "Gemini model %s returned %s (%s); retrying in %.1fs",
+                        model_name,
+                        exc.code,
+                        exc.status,
+                        delay,
+                    )
+                    time.sleep(delay)
+        return None, last_exc
+
     def _call_llm(self, messages: List[Dict[str, str]]) -> str:
         """Invoke the configured completion function or Google Gemini generate_content API."""
         if self._completion_fn is not None:
             return self._completion_fn(messages)
 
-        client = self._client
-        if client is None:
-            if not self.api_key:
-                raise ValueError(
-                    "GEMINI_API_KEY is not configured. Set it in `.env` or pass `api_key`."
-                )
-            client = genai.Client(
-                api_key=self.api_key,
-                http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
-            )
-            self._client = client
-
+        client = self._get_client()
         system_instruction, user_contents = _split_messages_for_gemini(messages)
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -438,46 +478,25 @@ class LLMAnalyst:
         candidate_models = [self.model] + [
             fallback for fallback in FALLBACK_GEMINI_MODELS if fallback != self.model
         ]
-        last_exc: Optional[Exception] = None
+        last_exc: Optional[genai_errors.APIError] = None
 
         for model_idx, model_name in enumerate(candidate_models):
             delays = LLM_RETRY_DELAYS if model_idx == 0 else ()
-            for attempt in range(len(delays) + 1):
-                try:
-                    response = client.models.generate_content(
-                        model=model_name,
-                        contents=user_contents,
-                        config=config,
-                    )
-                    content = getattr(response, "text", None)
-                    if not isinstance(content, str) or not content:
-                        raise RuntimeError("Gemini returned an empty completion.")
-                    return content
-                except genai_errors.APIError as exc:
-                    last_exc = exc
-                    is_transient = exc.code in TRANSIENT_GEMINI_STATUS_CODES
-                    if not is_transient:
-                        detail = exc.message or str(exc)
-                        raise RuntimeError(f"Gemini API error ({exc.code}): {detail}") from exc
-                    if attempt < len(delays):
-                        delay = delays[attempt]
-                        logger.warning(
-                            "Gemini model %s returned %s (%s); retrying in %.1fs",
-                            model_name,
-                            exc.code,
-                            exc.status,
-                            delay,
-                        )
-                        time.sleep(delay)
-                    elif model_idx + 1 < len(candidate_models):
-                        logger.warning(
-                            "Gemini model %s unavailable (%s); falling back to %s",
-                            model_name,
-                            exc.code,
-                            candidate_models[model_idx + 1],
-                        )
+            content, exc = self._call_model_with_retries(
+                client, model_name, user_contents, config, delays
+            )
+            if content is not None:
+                return content
+            last_exc = exc
+            if exc is not None and model_idx + 1 < len(candidate_models):
+                logger.warning(
+                    "Gemini model %s unavailable (%s); falling back to %s",
+                    model_name,
+                    exc.code,
+                    candidate_models[model_idx + 1],
+                )
 
-        if isinstance(last_exc, genai_errors.APIError):
+        if last_exc is not None:
             raise RuntimeError(
                 f"Gemini is temporarily busy ({last_exc.code} {last_exc.status}). "
                 "Please wait a moment and try again."
@@ -630,25 +649,3 @@ class LLMAnalyst:
             anomaly_report=anomaly_report,
             error=sql_error,
         )
-
-
-def analyze_question(
-    question: str,
-    con: duckdb.DuckDBPyConnection,
-    catalog: Optional[Union[DataCatalog, str]] = None,
-    chat_history: Optional[Sequence[Dict[str, str]]] = None,
-    dfs: Optional[Dict[str, pd.DataFrame]] = None,
-    api_key: Optional[str] = None,
-    model: Optional[str] = None,
-    max_rows: Optional[int] = None,
-) -> AnalystResponse:
-    """Convenience entrypoint to run `LLMAnalyst.analyze` with default settings."""
-    analyst = LLMAnalyst(api_key=api_key, model=model)
-    return analyst.analyze(
-        question=question,
-        con=con,
-        catalog=catalog,
-        chat_history=chat_history,
-        dfs=dfs,
-        max_rows=max_rows,
-    )
